@@ -1,0 +1,36 @@
+name: Flashkris
+options:
+  bundleIdPrefix: com.natanaelcvr
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  defaultConfig: Debug
+
+packages:
+  FlashkrisCore:
+    path: Packages/FlashkrisCore
+
+targets:
+  Flashkris:
+    type: application
+    platform: iOS
+    sources:
+      - path: Flashkris
+        excludes:
+          - "Resources/Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.natanaelcvr.flashkris
+        PRODUCT_NAME: Flashkris
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Flashkris/Resources/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - package: FlashkrisCore
+        product: FlashkrisCore

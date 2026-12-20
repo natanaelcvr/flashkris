@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/natanaelcvr/flashkris/schemas/deck.schema.json",
+  "title": "Flashkris Deck",
+  "description": "Standard JSON format for importing flashcards into Flashkris and flashkris-sync.",
+  "type": "object",
+  "required": ["id", "name", "cards"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9._-]+$",
+      "description": "Stable deck identifier (e.g., mehlman-cardiology)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "default": ""
+    },
+    "language": {
+      "type": "string",
+      "default": "en-US"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "category_path", "question", "choices", "correct_letter"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable unique card identifier across deck re-imports so FSRS history is preserved."
+          },
+          "category_path": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Hierarchical path from broadest to narrowest, e.g. ['Internal Medicine', 'Cardiology', 'Arrhythmias']."
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "required": ["letter", "text"],
+              "additionalProperties": false,
+              "properties": {
+                "letter": {
+                  "type": "string",
+                  "enum": ["A", "B", "C", "D", "E"]
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "correct_letter": {
+            "type": "string",
+            "enum": ["A", "B", "C", "D", "E"]
+          },
+          "explanation": {
+            "type": ["string", "null"]
+          },
+          "tags": {
+            "type": "array",
+            "items": { "type": "string" },
+            "default": []
+          }
+        }
+      }
+    }
+  }
+}

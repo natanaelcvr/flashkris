@@ -1,0 +1,26 @@
+# Xcode & SwiftPM
+*.xcodeproj
+*.xcworkspace
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Personal study material (never commit copyrighted decks)
+data/
+decks/
+*.pdf
+*.apkg
+*.anki2
+
+# Python & OS
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+Thumbs.db
+.env
