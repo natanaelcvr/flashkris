@@ -1,0 +1,150 @@
+import SwiftUI
+import FlashkrisCore
+
+/// Standard handheld mode: displays full question card, optional images, and A–F options or Open reveal.
+struct StandardSessionBody: View {
+    let controller: VoiceStudyController
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: FlashkrisTheme.Spacing.md) {
+                if let card = controller.currentCard {
+                    VStack(alignment: .leading, spacing: FlashkrisTheme.Spacing.md) {
+                        HStack(spacing: FlashkrisTheme.Spacing.sm) {
+                            Text(card.categoryPath.joined(separator: " › "))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, FlashkrisTheme.Spacing.sm)
+                                .padding(.vertical, FlashkrisTheme.Spacing.xs)
+                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+
+                            Spacer(minLength: FlashkrisTheme.Spacing.xs)
+                        }
+
+                        Text(card.question)
+                            .font(.title3.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        let images = card.allQuestionImageData
+                        if !images.isEmpty {
+                            CardImageCarouselView(images: images, maxHeight: 220, subject: "Question")
+                                .id(card.id)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(FlashkrisTheme.Spacing.lg)
+                    .background(
+                        Color(.secondarySystemGroupedBackground),
+                        in: .rect(cornerRadius: FlashkrisTheme.Radius.large)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: FlashkrisTheme.Radius.large)
+                            .stroke(Color(.separator).opacity(0.35), lineWidth: FlashkrisTheme.Stroke.hairline)
+                    )
+
+                    if card.isOpenCard {
+                        if controller.hasRevealedAnswerForCurrentCard {
+                            VStack(alignment: .leading, spacing: FlashkrisTheme.Spacing.sm) {
+                                Text("Answer")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(Color.accentColor)
+                                Text(card.resolvedShortAnswer)
+                                    .font(.body.weight(.semibold))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let table = card.answerTable {
+                                    AnswerTableView(table: table)
+                                }
+                                let answerImages = card.allAnswerImageData
+                                if !answerImages.isEmpty {
+                                    CardImageCarouselView(images: answerImages, maxHeight: 220, subject: "Answer")
+                                        .id("\(card.id)-answer")
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(FlashkrisTheme.Spacing.lg)
+                            .background(
+                                Color.accentColor.opacity(0.10),
+                                in: .rect(cornerRadius: FlashkrisTheme.Radius.large)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: FlashkrisTheme.Radius.large)
+                                    .stroke(Color.accentColor.opacity(0.35), lineWidth: FlashkrisTheme.Stroke.selected)
+                            )
+                        } else {
+                            Button {
+                                controller.revealCurrentCard()
+                            } label: {
+                                Label("Reveal Answer", systemImage: "eye.fill")
+                                    .font(.headline.bold())
+                                    .frame(maxWidth: .infinity, minHeight: 52)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .clipShape(.rect(cornerRadius: FlashkrisTheme.Radius.medium))
+                            .disabled(!controller.canRevealCurrentCard)
+                        }
+                    } else {
+                        VStack(spacing: FlashkrisTheme.Spacing.sm) {
+                            ForEach(card.choices, id: \.letter) { choice in
+                                if let letter = choice.choiceLetter {
+                                    ChoiceOptionButton(
+                                        choice: choice,
+                                        state: choiceState(for: letter, card: card),
+                                        isEnabled: controller.canAnswerCurrentCard
+                                    ) {
+                                        controller.submitManualAnswer(letter)
+                                    }
+                                }
+                            }
+
+                            if controller.hasRevealedAnswerForCurrentCard {
+                                if let table = card.answerTable {
+                                    AnswerTableView(table: table)
+                                }
+                                let answerImages = card.allAnswerImageData
+                                if !answerImages.isEmpty {
+                                    CardImageCarouselView(images: answerImages, maxHeight: 220, subject: "Answer")
+                                        .id("\(card.id)-answer")
+                                }
+                            }
+                        }
+                    }
+                } else if controller.phase == .completed {
+                    ContentUnavailableView(
+                        "Session Complete",
+                        systemImage: "checkmark.seal.fill",
+                        description: Text("You answered \(controller.sessionAnswered) cards (\(controller.sessionCorrect) correct).")
+                    )
+                    .padding(.vertical, FlashkrisTheme.Spacing.xxl)
+                }
+
+                if controller.phase != .completed {
+                    if !controller.lastTranscript.isEmpty {
+                        Text("Heard: \"\(controller.lastTranscript)\"")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if !controller.lastFeedback.isEmpty
+                        && !(controller.currentCard?.isOpenCard == true && !controller.hasAnsweredCurrentCard) {
+                        FeedbackBanner(
+                            message: controller.lastFeedback,
+                            isCorrect: controller.lastAnswerWasCorrect
+                        )
+                    }
+                }
+            }
+            .padding(.vertical, FlashkrisTheme.Spacing.xs)
+        }
+    }
+
+    private func choiceState(for letter: ChoiceLetter, card: CardDTO) -> ChoiceVisualState {
+        guard controller.lastAnswerWasCorrect != nil else { return .neutral }
+        if letter.rawValue == card.correctLetter {
+            return .correct
+        }
+        if controller.selectedLetterForCurrentCard == letter {
+            return .wrong
+        }
+        return .neutral
+    }
+}
