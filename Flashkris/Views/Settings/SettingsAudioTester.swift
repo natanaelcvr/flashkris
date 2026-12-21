@@ -16,6 +16,7 @@ final class SettingsAudioTester {
     private(set) var micTestResult: String?
     @ObservationIgnored private let debugRecognizer = SpeechRecognizerService()
     @ObservationIgnored private var micTestTask: Task<Void, Never>?
+    @ObservationIgnored private var micTestGeneration: Int = 0
 
     var recognizerDiagnosticSummary: String {
         debugRecognizer.diagnosticSummary
@@ -24,6 +25,7 @@ final class SettingsAudioTester {
 
     @ObservationIgnored private let previewSynthesizer = SpeechSynthesizerService()
     @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var previewGeneration: Int = 0
 
     func refreshInstalledVoices() {
         installedQualityVoices = SpeechSynthesizerService.installedEnhancedAndPremiumEnglishVoices()
@@ -35,15 +37,20 @@ final class SettingsAudioTester {
             return
         }
 
+        previewGeneration &+= 1
+        let generation = previewGeneration
         isPreviewingVoice = true
+
         previewTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try? session.setActive(true, options: .notifyOthersOnDeactivation)
+            try? await AudioSessionActor.shared.activate(
+                category: .playback,
+                mode: .spokenAudio,
+                options: [.duckOthers]
+            )
             defer {
-                if !Task.isCancelled {
-                    try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                if self.previewGeneration == generation {
+                    Task { await AudioSessionActor.shared.deactivate() }
                     self.isPreviewingVoice = false
                     self.previewTask = nil
                 }
@@ -55,10 +62,11 @@ final class SettingsAudioTester {
 
     func stopVoicePreview() {
         guard isPreviewingVoice || previewTask != nil else { return }
+        previewGeneration &+= 1
         previewTask?.cancel()
         previewTask = nil
         previewSynthesizer.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Task { await AudioSessionActor.shared.deactivate() }
         isPreviewingVoice = false
     }
 
@@ -69,6 +77,8 @@ final class SettingsAudioTester {
             return
         }
         stopVoicePreview()
+        micTestGeneration &+= 1
+        let generation = micTestGeneration
         isTestingMic = true
         micTestLevel = 0
         micTestTranscript = ""
@@ -77,10 +87,12 @@ final class SettingsAudioTester {
         micTestTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.micTestLevel = 0
-                self.isTestingMic = false
-                self.micTestTask = nil
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                if self.micTestGeneration == generation {
+                    self.micTestLevel = 0
+                    self.isTestingMic = false
+                    self.micTestTask = nil
+                    Task { await AudioSessionActor.shared.deactivate() }
+                }
             }
 
             let granted = await debugRecognizer.requestPermissions()
@@ -90,13 +102,11 @@ final class SettingsAudioTester {
             }
 
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(
-                    .playAndRecord,
+                try await AudioSessionActor.shared.activate(
+                    category: .playAndRecord,
                     mode: .spokenAudio,
                     options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker]
                 )
-                try session.setActive(true, options: .notifyOthersOnDeactivation)
             } catch {
                 micTestResult = "AVAudioSession error: \(error.localizedDescription)"
                 return
@@ -131,9 +141,11 @@ final class SettingsAudioTester {
 
     func stopMicTest() {
         guard isTestingMic || micTestTask != nil else { return }
+        micTestGeneration &+= 1
         micTestTask?.cancel()
         micTestTask = nil
         debugRecognizer.cancel()
+        Task { await AudioSessionActor.shared.deactivate() }
         micTestLevel = 0
         isTestingMic = false
     }

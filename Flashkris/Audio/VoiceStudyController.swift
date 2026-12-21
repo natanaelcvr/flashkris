@@ -1,47 +1,18 @@
 import Foundation
 import Observation
+import OSLog
 import SwiftData
 import FlashkrisCore
 
-enum VoiceSessionPhase: String, Sendable {
-    case idle = "Ready"
-    case readingQuestion = "Reading Question"
-    case readingChoices = "Reading Choices"
-    case listening = "Listening"
-    case repeatingChoices = "Repeating Choices"
-    case revealing = "Feedback"
-    case awaitingGrade = "Got It or Missed"
-    case awaitingNext = "Explain or Next"
-    case explaining = "Explanation"
-    case interrupted = "Audio Interrupted"
-    case paused = "Paused"
-    case completed = "Session Complete"
-
-    var isAnsweringWindow: Bool {
-        switch self {
-        case .readingQuestion, .readingChoices, .listening, .repeatingChoices:
-            return true
-        case .idle, .revealing, .awaitingGrade, .awaitingNext, .explaining, .interrupted, .paused, .completed:
-            return false
-        }
-    }
-
-    var isActiveLoop: Bool {
-        switch self {
-        case .readingQuestion, .readingChoices, .listening, .repeatingChoices, .revealing, .awaitingGrade, .awaitingNext, .explaining:
-            return true
-        case .idle, .interrupted, .paused, .completed:
-            return false
-        }
-    }
-}
-
 /// Orchestrates the hands-free voice study loop for both MCQ (A–F) and open flashcards:
-/// - MCQ: Question -> Choices -> Listen (8s timeout, repeat once, then pause) -> Feedback -> Explain / Next
+/// - MCQ: Question -> Choices -> Listen (8s timeout, repeat once, then pause) -> Feedback -> Repeat / Explain / Next
 /// - Open: Question -> Listen ("reveal"/"answer", 8s timeout, repeat once, then pause) -> Short Answer -> Explain / Got It / Missed
+/// - Paused: Keeps listening for "resume" or save-and-exit ("stop" / "exit" / "close") while half-duplex idle.
 @MainActor
 @Observable
 final class VoiceStudyController {
+    private static let logger = Logger(subsystem: "com.natanaelcvr.flashkris", category: "VoiceStudyController")
+
     private(set) var phase: VoiceSessionPhase = .idle
     private(set) var currentCard: CardDTO?
     private(set) var lastTranscript: String = ""
@@ -56,10 +27,15 @@ final class VoiceStudyController {
     private(set) var remainingCount: Int = 0
     private(set) var dailyGoalTarget: Int = 50
     private(set) var micInputLevel: Float = 0
+    private(set) var isListeningWhilePaused: Bool = false
     private(set) var errorMessage: String?
 
     var isCarPlayConnected: Bool { audioSession.isCarPlayConnected }
     var routeDisplayName: String { audioSession.routeDisplayName }
+
+    func refreshAudioRoute() {
+        audioSession.refreshCurrentRoute()
+    }
     #if DEBUG
     var isDebugSimulateCarPlayEnabled: Bool { audioSession.isDebugSimulateCarPlayEnabled }
     func setDebugSimulateCarPlay(_ enabled: Bool) {
@@ -77,6 +53,9 @@ final class VoiceStudyController {
         guard let card = currentCard else { return false }
         return card.isOpenCard && hasRevealedAnswerForCurrentCard && !hasAnsweredCurrentCard && phase.isActiveLoop
     }
+    var canRepeatCurrentCard: Bool {
+        currentCard != nil && (canAnswerCurrentCard || canGradeOpenCard || canAdvanceToNextCard)
+    }
     var canExplainCurrentCard: Bool {
         hasRevealedAnswerForCurrentCard
             && hasExplanationForCurrentCard
@@ -92,14 +71,15 @@ final class VoiceStudyController {
     @ObservationIgnored var onSessionDidPauseOrFinish: (@MainActor () -> Void)?
     @ObservationIgnored var onSessionShouldClose: (@MainActor () -> Void)?
 
-    private let audioSession = AudioSessionManager()
-    @ObservationIgnored private let synthesizer = SpeechSynthesizerService()
-    @ObservationIgnored private let recognizer = SpeechRecognizerService()
+    private let audioSession: any AudioSessionManaging
+    @ObservationIgnored private let synthesizer: any SpeechSynthesizing
+    @ObservationIgnored private let recognizer: any SpeechRecognizing
     @ObservationIgnored private let scheduler = FSRSScheduler()
     @ObservationIgnored private let queueBuilder = StudyQueueBuilder()
 
     @ObservationIgnored private var queue: [CardDTO] = []
     @ObservationIgnored private var loopTask: Task<Void, Never>?
+    @ObservationIgnored private var pauseListenTask: Task<Void, Never>?
     @ObservationIgnored private var loopGeneration: Int = 0
     @ObservationIgnored private var modelContext: ModelContext?
     @ObservationIgnored private var speechRate: Float = 0.5
@@ -111,9 +91,16 @@ final class VoiceStudyController {
     @ObservationIgnored private var pendingManualCommand: VoiceCommand?
     @ObservationIgnored private var manualWaitContinuation: CheckedContinuation<VoiceCommand?, Never>?
     @ObservationIgnored private var voiceInputAvailable: Bool = false
-    @ObservationIgnored private var currentCardStartedAt: Date = Date()
+    @ObservationIgnored private var currentCardStartedAt: Date = .now
 
-    init() {
+    init(
+        audioSession: any AudioSessionManaging = AudioSessionManager(),
+        synthesizer: any SpeechSynthesizing = SpeechSynthesizerService(),
+        recognizer: any SpeechRecognizing = SpeechRecognizerService()
+    ) {
+        self.audioSession = audioSession
+        self.synthesizer = synthesizer
+        self.recognizer = recognizer
         wireAudioCallbacks()
     }
 
@@ -157,11 +144,12 @@ final class VoiceStudyController {
 
     func pauseSession() {
         pausedByInterruption = false
-        pauseInternal(targetPhase: .paused, notifySync: true)
+        pauseInternal(targetPhase: .paused, notifySync: true, keepListeningForResume: true)
     }
 
     func resumeSession() {
         guard phase == .paused || phase == .interrupted else { return }
+        stopPausedListener()
         pausedByInterruption = false
         pendingManualCommand = nil
         errorMessage = nil
@@ -175,6 +163,7 @@ final class VoiceStudyController {
 
     func stopSession(notifySync: Bool = true) {
         loopGeneration &+= 1
+        stopPausedListener()
         pausedByInterruption = false
         pendingManualCommand = nil
         resumeManualWait(with: nil)
@@ -221,7 +210,7 @@ final class VoiceStudyController {
     }
 
     func repeatCurrentCard() {
-        guard currentCard != nil, phase.isActiveLoop else { return }
+        guard canRepeatCurrentCard else { return }
         enqueueManualCommand(.repeatCard)
     }
 
@@ -255,10 +244,10 @@ final class VoiceStudyController {
     }
 
     private func handleInterruptionBegan() {
-        guard loopTask != nil, phase.isActiveLoop else { return }
+        guard loopTask != nil || pauseListenTask != nil, phase.isActiveLoop || phase == .paused else { return }
         pausedByInterruption = true
         lastFeedback = "Audio interrupted — will resume automatically."
-        pauseInternal(targetPhase: .interrupted, notifySync: false)
+        pauseInternal(targetPhase: .interrupted, notifySync: false, keepListeningForResume: false)
     }
 
     private func handleInterruptionEnded(shouldResume: Bool) {
@@ -275,21 +264,25 @@ final class VoiceStudyController {
     }
 
     private func handleRouteDisconnected() {
-        guard loopTask != nil || phase == .interrupted else { return }
+        guard loopTask != nil || pauseListenTask != nil || phase == .interrupted else { return }
         pausedByInterruption = false
         lastFeedback = "Audio device disconnected — session paused."
-        pauseInternal(targetPhase: .paused, notifySync: true)
+        pauseInternal(targetPhase: .paused, notifySync: true, keepListeningForResume: false)
     }
 
-    private func pauseInternal(targetPhase: VoiceSessionPhase, notifySync: Bool) {
+    private func pauseInternal(
+        targetPhase: VoiceSessionPhase,
+        notifySync: Bool,
+        keepListeningForResume: Bool
+    ) {
         loopGeneration &+= 1
+        stopPausedListener()
         pendingManualCommand = nil
         resumeManualWait(with: nil)
         loopTask?.cancel()
         loopTask = nil
         synthesizer.stop()
         recognizer.cancel()
-        audioSession.deactivate()
 
         if let card = currentCard, !currentCardAnswered {
             if queue.first?.id != card.id {
@@ -298,14 +291,88 @@ final class VoiceStudyController {
         }
         remainingCount = queue.count
         micInputLevel = 0
+
         if targetPhase == .paused && queue.isEmpty {
+            audioSession.deactivate()
             markCompletedAndClearCard()
         } else {
             phase = targetPhase
+            if keepListeningForResume && targetPhase == .paused && voiceInputAvailable && !queue.isEmpty {
+                launchPausedListener()
+            } else {
+                audioSession.deactivate()
+            }
         }
 
         if notifySync {
             onSessionDidPauseOrFinish?()
+        }
+    }
+
+    private func stopPausedListener() {
+        pauseListenTask?.cancel()
+        pauseListenTask = nil
+        isListeningWhilePaused = false
+        micInputLevel = 0
+    }
+
+    /// Keeps listening in `.paused` mode for `"resume"` or save-and-exit (`"stop"`, `"exit"`, `"close"`).
+    /// Respects half-duplex mic discipline: only runs after TTS has stopped and the main loop is paused.
+    private func launchPausedListener() {
+        stopPausedListener()
+        let generation = loopGeneration
+        isListeningWhilePaused = true
+
+        pauseListenTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.loopGeneration == generation {
+                    self.isListeningWhilePaused = false
+                    self.micInputLevel = 0
+                    self.pauseListenTask = nil
+                }
+            }
+
+            do {
+                try await self.audioSession.activateForStudy()
+            } catch {
+                Self.logger.warning("Could not keep audio session active while paused: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+
+            while !Task.isCancelled && self.loopGeneration == generation && self.phase == .paused && !self.queue.isEmpty {
+                let result = await self.recognizer.listenOnce(
+                    mode: .paused,
+                    timeoutSeconds: 15.0,
+                    onTranscriptUpdate: { [weak self] text in
+                        self?.lastTranscript = text
+                    },
+                    onAudioLevelUpdate: { [weak self] level in
+                        self?.micInputLevel = level
+                    }
+                )
+                self.micInputLevel = 0
+                guard !Task.isCancelled, self.loopGeneration == generation, self.phase == .paused else {
+                    return
+                }
+
+                switch result {
+                case .command(.resume, _):
+                    self.resumeSession()
+                    return
+                case .command(.stop, _):
+                    self.isListeningWhilePaused = false
+                    await self.speakNormalized("Session stopped and saved.")
+                    guard self.loopGeneration == generation else { return }
+                    self.stopSession(notifySync: true)
+                    self.onSessionShouldClose?()
+                    return
+                case .timedOut:
+                    continue
+                case .cancelled, .unavailable, .command:
+                    return
+                }
+            }
         }
     }
 
@@ -321,6 +388,7 @@ final class VoiceStudyController {
         currentCardAnswered = false
         remainingCount = 0
         micInputLevel = 0
+        isListeningWhilePaused = false
         phase = .completed
     }
 
@@ -357,6 +425,7 @@ final class VoiceStudyController {
     }
 
     private func launchLoop() {
+        stopPausedListener()
         loopGeneration &+= 1
         let generation = loopGeneration
         loopTask?.cancel()
@@ -375,16 +444,19 @@ final class VoiceStudyController {
         guard !Task.isCancelled, generation == loopGeneration else { return }
 
         do {
-            try audioSession.activateForStudy()
+            try await audioSession.activateForStudy()
         } catch {
-            // Audio session activation may fail in headless/simulator environments; keep touch mode usable.
+            Self.logger.warning("AVAudioSession activation failed: \(error.localizedDescription, privacy: .public)")
             voiceInputAvailable = false
+            lastFeedback = "Audio session unavailable — touch controls remain active."
         }
 
         defer {
             if generation == loopGeneration {
                 resumeManualWait(with: nil)
-                audioSession.deactivate()
+                if phase != .paused || !isListeningWhilePaused {
+                    audioSession.deactivate()
+                }
                 loopTask = nil
             }
         }
@@ -396,7 +468,7 @@ final class VoiceStudyController {
             hasRevealedAnswerForCurrentCard = false
             hasAnsweredCurrentCard = false
             canAdvanceToNextCard = false
-            currentCardStartedAt = Date()
+            currentCardStartedAt = .now
             selectedLetterForCurrentCard = nil
             lastAnswerWasCorrect = nil
             remainingCount = queue.count + 1
@@ -418,6 +490,9 @@ final class VoiceStudyController {
                     markCompletedAndClearCard()
                 } else {
                     phase = .paused
+                    if voiceInputAvailable {
+                        launchPausedListener()
+                    }
                 }
                 onSessionDidPauseOrFinish?()
                 return
@@ -507,7 +582,7 @@ final class VoiceStudyController {
             }
 
             phase = .listening
-            let listenStart = Date()
+            let listenStart = Date.now
             let result: SpeechListenResult
             if voiceInputAvailable {
                 result = await recognizer.listenOnce(
@@ -642,7 +717,7 @@ final class VoiceStudyController {
             return await waitForOpenGrade(card: card, listenStart: listenStart)
 
         case .skip:
-            let elapsedMs = max(0, Int(Date().timeIntervalSince(listenStart) * 1000))
+            let elapsedMs = max(0, Int(Date.now.timeIntervalSince(listenStart) * 1000))
             return await handleAnswer(
                 card: card,
                 selected: nil,
@@ -653,7 +728,7 @@ final class VoiceStudyController {
 
         case .answer(let letter):
             guard !card.isOpenCard, let correctLetter = card.correctLetter else { return nil }
-            let elapsedMs = max(0, Int(Date().timeIntervalSince(listenStart) * 1000))
+            let elapsedMs = max(0, Int(Date.now.timeIntervalSince(listenStart) * 1000))
             let isCorrect = letter.rawValue.caseInsensitiveCompare(correctLetter) == .orderedSame
             return await handleAnswer(
                 card: card,
@@ -663,7 +738,7 @@ final class VoiceStudyController {
                 responseTimeMs: elapsedMs
             )
 
-        case .markCorrect, .markWrong, .next:
+        case .markCorrect, .markWrong, .next, .resume:
             return nil
         }
     }
@@ -716,7 +791,7 @@ final class VoiceStudyController {
             switch command {
             case .markCorrect, .markWrong:
                 let isCorrect = (command == .markCorrect)
-                let elapsedMs = max(0, Int(Date().timeIntervalSince(listenStart) * 1000))
+                let elapsedMs = max(0, Int(Date.now.timeIntervalSince(listenStart) * 1000))
                 recordOpenGrade(card: card, isCorrect: isCorrect, responseTimeMs: elapsedMs)
                 if !announcedDailyGoal && (answeredTodayBeforeSession + sessionAnswered) >= dailyGoalTarget {
                     announcedDailyGoal = true
@@ -749,7 +824,7 @@ final class VoiceStudyController {
                 await speakNormalized("Session stopped and saved.")
                 return .stopSession
 
-            case .answer, .reveal, .skip, .next:
+            case .answer, .reveal, .skip, .next, .resume:
                 continue
             }
         }
@@ -833,7 +908,7 @@ final class VoiceStudyController {
             if Task.isCancelled { return .cancelled }
         }
 
-        // Answer reading is finished: enable Next and wait explicitly for "explain" or "next" (never auto-advance).
+        // Answer reading is finished: enable Next and wait explicitly for "repeat", "explain", or "next".
         canAdvanceToNextCard = true
         return await waitForExplainOrNext(card: card)
     }
@@ -866,7 +941,7 @@ final class VoiceStudyController {
                     case .cancelled:
                         return .cancelled
                     case .timedOut:
-                        // Stay on this card until the user explicitly says or taps "explain", "next", or "pause".
+                        // Stay on this card until the user explicitly says or taps "repeat", "explain", "next", or "pause".
                         continue
                     case .unavailable:
                         guard let manual = await waitForManualCommand(), !Task.isCancelled else {
@@ -887,6 +962,15 @@ final class VoiceStudyController {
             switch command {
             case .next:
                 return .continueSession
+
+            case .repeatCard:
+                let repeatText = lastFeedback.isEmpty ? card.resolvedShortAnswer : lastFeedback
+                if !repeatText.isEmpty {
+                    phase = .revealing
+                    await speakNormalized(repeatText)
+                    if Task.isCancelled { return .cancelled }
+                }
+                continue
 
             case .explain:
                 if let explanation = card.explanation, !explanation.isEmpty {
@@ -918,7 +1002,7 @@ final class VoiceStudyController {
                 await speakNormalized("Session stopped and saved.")
                 return .stopSession
 
-            case .answer, .reveal, .markCorrect, .markWrong, .repeatCard, .skip:
+            case .answer, .reveal, .markCorrect, .markWrong, .skip, .resume:
                 continue
             }
         }
@@ -934,18 +1018,23 @@ final class VoiceStudyController {
         responseTimeMs: Int
     ) {
         guard let modelContext else { return }
-        let now = Date()
+        let now = Date.now
 
         let cardId = card.id
         let descriptor = FetchDescriptor<CardStateModel>(predicate: #Predicate { $0.cardId == cardId })
         let existingState = (try? modelContext.fetch(descriptor))?.first
 
-        guard let fsrsResult = try? scheduler.review(
-            cardId: card.id,
-            currentState: existingState?.toDTO(),
-            isCorrect: isCorrect,
-            now: now
-        ) else {
+        let fsrsResult: FSRSUpdateResult
+        do {
+            fsrsResult = try scheduler.review(
+                cardId: card.id,
+                currentState: existingState?.toDTO(),
+                isCorrect: isCorrect,
+                now: now
+            )
+        } catch {
+            Self.logger.error("FSRS scheduling failed for card \(card.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            errorMessage = "Could not update schedule for this card."
             return
         }
 
@@ -971,6 +1060,12 @@ final class VoiceStudyController {
             responseTimeMs: responseTimeMs
         )
         modelContext.insert(ReviewLogModel(from: logDTO, synced: false))
-        try? modelContext.save()
+
+        do {
+            try modelContext.save()
+        } catch {
+            Self.logger.error("Failed to save review log: \(error.localizedDescription, privacy: .public)")
+            errorMessage = "Could not save review progress locally."
+        }
     }
 }

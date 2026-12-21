@@ -2,19 +2,18 @@ import AVFoundation
 import Foundation
 import OSLog
 import Speech
+import Synchronization
 import FlashkrisCore
-
-enum SpeechListenResult: Sendable, Equatable {
-    case command(VoiceCommand, transcript: String)
-    case timedOut
-    case cancelled
-    case unavailable
-}
 
 /// On-device SFSpeechRecognizer wrapper that ONLY activates the microphone during an explicit listen window.
 @MainActor
-final class SpeechRecognizerService {
+final class SpeechRecognizerService: SpeechRecognizing {
     private static let logger = Logger(subsystem: "com.natanaelcvr.flashkris", category: "SpeechRecognizer")
+
+    private struct LevelThrottleState {
+        var lastEmitUptimeNs: UInt64 = 0
+        var lastLevel: Float = -1
+    }
 
     private let recognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let audioEngine = AVAudioEngine()
@@ -26,6 +25,7 @@ final class SpeechRecognizerService {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var timeoutTask: Task<Void, Never>?
     private var activeContinuation: CheckedContinuation<SpeechListenResult, Never>?
+    private var listenGeneration: Int = 0
 
     var diagnosticSummary: String {
         guard let recognizer else {
@@ -63,18 +63,35 @@ final class SpeechRecognizerService {
     }
 
     /// Installs the audio tap from a `nonisolated` context so CoreAudio's realtime render thread
-    /// never triggers a Swift 6 `@MainActor` executor assertion.
+    /// never triggers a Swift 6 `@MainActor` executor assertion, throttling UI level updates to ~11 Hz.
     nonisolated private static func installAudioTap(
         on inputNode: AVAudioInputNode,
         format: AVAudioFormat,
         request: SFSpeechAudioBufferRecognitionRequest,
         onLevel: (@Sendable (Float) -> Void)?
     ) {
+        let throttle = Mutex(LevelThrottleState())
+        let minIntervalNs: UInt64 = 90_000_000 // ~11 Hz
+        let minDelta: Float = 0.04
+
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)
-            if let onLevel {
-                onLevel(Self.normalizedRMSLevel(from: buffer))
+            guard let onLevel else { return }
+            let level = Self.normalizedRMSLevel(from: buffer)
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            let shouldEmit = throttle.withLock { state -> Bool in
+                let elapsed = nowNs &- state.lastEmitUptimeNs
+                guard elapsed >= minIntervalNs else { return false }
+                guard abs(level - state.lastLevel) >= minDelta || (level == 0 && state.lastLevel != 0) else {
+                    return false
+                }
+                state.lastEmitUptimeNs = nowNs
+                state.lastLevel = level
+                return true
+            }
+            if shouldEmit {
+                onLevel(level)
             }
         }
     }
@@ -132,11 +149,16 @@ final class SpeechRecognizerService {
         }
 
         lastUnavailableReason = nil
+        listenGeneration &+= 1
+        let generation = listenGeneration
 
         let levelHandler: (@Sendable (Float) -> Void)?
         if let onAudioLevelUpdate {
-            levelHandler = { level in
-                Task { @MainActor in
+            levelHandler = { [weak self] level in
+                Task { @MainActor [weak self] in
+                    guard let self, self.listenGeneration == generation, self.activeContinuation != nil else {
+                        return
+                    }
                     onAudioLevelUpdate(level)
                 }
             }
@@ -179,14 +201,14 @@ final class SpeechRecognizerService {
 
             self.timeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(timeoutSeconds))
-                guard !Task.isCancelled else { return }
-                self?.finish(with: .timedOut)
+                guard !Task.isCancelled, let self, self.listenGeneration == generation else { return }
+                self.finish(with: .timedOut)
             }
 
             let parser = self.parser
             self.recognitionTask = Self.startRecognitionTask(recognizer: recognizer, request: request) { [weak self] transcript, isFinal, errorCode, errorDescription in
                 Task { @MainActor [weak self] in
-                    guard let self, self.activeContinuation != nil else { return }
+                    guard let self, self.listenGeneration == generation, self.activeContinuation != nil else { return }
                     if let transcript {
                         onTranscriptUpdate?(transcript)
                         if let command = parser.parse(transcript: transcript, mode: mode) {
@@ -220,6 +242,7 @@ final class SpeechRecognizerService {
     }
 
     private func finish(with result: SpeechListenResult) {
+        listenGeneration &+= 1
         timeoutTask?.cancel()
         timeoutTask = nil
 

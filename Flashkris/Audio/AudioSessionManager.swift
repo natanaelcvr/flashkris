@@ -6,7 +6,7 @@ import Observation
 /// detects active CarPlay audio routes, and forwards audio interruption and route-disconnect events.
 @MainActor
 @Observable
-final class AudioSessionManager {
+final class AudioSessionManager: AudioSessionManaging {
     private(set) var isCarPlayConnected: Bool = false
     private(set) var routeDisplayName: String = "iPhone Speaker"
 
@@ -20,6 +20,14 @@ final class AudioSessionManager {
     init() {
         refreshCurrentRoute()
         startObserving()
+        Task { [weak self] in
+            await AudioSessionActor.shared.prepareCategory(
+                category: .playAndRecord,
+                mode: .spokenAudio,
+                options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker, .duckOthers]
+            )
+            self?.refreshCurrentRoute()
+        }
     }
 
     deinit {
@@ -31,21 +39,20 @@ final class AudioSessionManager {
         }
     }
 
-    func activateForStudy() throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(
-            .playAndRecord,
+    func activateForStudy() async throws {
+        try await AudioSessionActor.shared.activate(
+            category: .playAndRecord,
             mode: .spokenAudio,
             options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker, .duckOthers]
         )
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
         refreshCurrentRoute()
     }
 
     func deactivate() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        refreshCurrentRoute()
+        Task { [weak self] in
+            await AudioSessionActor.shared.deactivate()
+            self?.refreshCurrentRoute()
+        }
     }
 
     #if DEBUG
@@ -70,9 +77,21 @@ final class AudioSessionManager {
             return
         }
         #endif
-        let route = AVAudioSession.sharedInstance().currentRoute
-        isCarPlayConnected = Self.isCarPlayRoute(route)
-        routeDisplayName = Self.describeRoute(route)
+        let session = AVAudioSession.sharedInstance()
+        let route = session.currentRoute
+        let availableInputs = session.availableInputs ?? []
+        let hasCarPlayInputAvailable = availableInputs.contains { $0.portType == .carAudio }
+        let isExplicitExternalOutput = route.outputs.contains {
+            [.bluetoothHFP, .bluetoothA2DP, .bluetoothLE, .headphones].contains($0.portType)
+        }
+
+        if Self.isCarPlayRoute(route) || (hasCarPlayInputAvailable && !isExplicitExternalOutput) {
+            isCarPlayConnected = true
+            routeDisplayName = "CarPlay"
+        } else {
+            isCarPlayConnected = false
+            routeDisplayName = Self.describeRoute(route)
+        }
     }
 
     nonisolated static func isCarPlayRoute(_ route: AVAudioSessionRouteDescription) -> Bool {

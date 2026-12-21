@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 import SwiftData
 import FlashkrisCore
 
@@ -7,6 +8,8 @@ import FlashkrisCore
 @MainActor
 @Observable
 final class SyncCoordinator {
+    private static let logger = Logger(subsystem: "com.natanaelcvr.flashkris", category: "SyncCoordinator")
+
     private(set) var isSyncing: Bool = false
     private(set) var lastStatusMessage: String?
     private(set) var lastSyncedAt: Date?
@@ -50,6 +53,7 @@ final class SyncCoordinator {
                 )
                 unsyncedReviews.forEach { $0.synced = true }
                 unsyncedStates.forEach { $0.synced = true }
+                try modelContext.save()
             }
 
             // 2. Push unsynced custom category groups (including soft-deleted tombstones)
@@ -60,11 +64,15 @@ final class SyncCoordinator {
                 let saved = try await client.upsertGroup(group.toDTO())
                 group.apply(dto: saved, synced: true)
             }
+            if !unsyncedGroups.isEmpty {
+                try modelContext.save()
+            }
 
             // 3. Push unsynced user settings
             if !settings.synced {
                 let savedSettings = try await client.upsertSettings(settings.toDTO())
                 settings.apply(dto: savedSettings, synced: true)
+                try modelContext.save()
             }
 
             // 4. Pull updated decks
@@ -82,14 +90,14 @@ final class SyncCoordinator {
                 }
             }
 
-            // 5. Pull and merge state updates since cursor
+            // 5. Pull and merge state updates since cursor using chronological ISO-8601 LWW
             let pulled = try await client.pullState(since: settings.lastSyncCursor)
 
             let allStates = try modelContext.fetch(FetchDescriptor<CardStateModel>())
             let statesByCardID = Dictionary(uniqueKeysWithValues: allStates.map { ($0.cardId, $0) })
             for stateDTO in pulled.cardStates {
                 if let existing = statesByCardID[stateDTO.cardId] {
-                    if stateDTO.updatedAt >= existing.updatedAt {
+                    if ISO8601.isNewerOrEqual(stateDTO.updatedAt, than: existing.updatedAt) {
                         existing.apply(dto: stateDTO, synced: true)
                     }
                 } else {
@@ -108,7 +116,7 @@ final class SyncCoordinator {
             let groupsByID = Dictionary(uniqueKeysWithValues: allGroups.map { ($0.id, $0) })
             for groupDTO in pulled.groups {
                 if let existing = groupsByID[groupDTO.id] {
-                    if groupDTO.updatedAt >= existing.updatedAt {
+                    if ISO8601.isNewerOrEqual(groupDTO.updatedAt, than: existing.updatedAt) {
                         existing.apply(dto: groupDTO, synced: true)
                     }
                 } else if !groupDTO.deleted {
@@ -123,19 +131,34 @@ final class SyncCoordinator {
                 }
             }
 
-            if let remoteSettings = pulled.settings, remoteSettings.updatedAt >= settings.updatedAt {
+            if let remoteSettings = pulled.settings,
+               ISO8601.isNewerOrEqual(remoteSettings.updatedAt, than: settings.updatedAt) {
                 settings.apply(dto: remoteSettings, synced: true)
             }
 
             settings.lastSyncCursor = pulled.serverTime
             try modelContext.save()
 
-            lastSyncedAt = Date()
+            lastSyncedAt = .now
             lastStatusMessage = "Synced cleanly. Updated \(updatedDecks) deck(s), pushed \(unsyncedReviews.count) review(s) and \(unsyncedGroups.count) preset(s), pulled \(pulled.reviews.count) review(s)."
+        } catch is CancellationError {
+            return
         } catch {
+            Self.logger.error("Sync failed: \(error.localizedDescription, privacy: .public)")
             if !silent {
-                lastStatusMessage = "Sync failed: \(error.localizedDescription)"
+                lastStatusMessage = Self.userMessage(for: error)
             }
+        }
+    }
+
+    static func userMessage(for error: Error) -> String {
+        switch error {
+        case let syncError as SyncClientError:
+            return syncError.localizedDescription
+        case let urlError as URLError where urlError.code == .notConnectedToInternet || urlError.code == .cannotConnectToHost || urlError.code == .timedOut:
+            return "Could not reach TVBox. Check Tailscale connection and try again."
+        default:
+            return "Sync failed: \(error.localizedDescription)"
         }
     }
 }

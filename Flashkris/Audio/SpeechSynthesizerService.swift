@@ -3,7 +3,7 @@ import Foundation
 
 /// Async wrapper around native AVSpeechSynthesizer preferring installed English Premium / Enhanced voices.
 @MainActor
-final class SpeechSynthesizerService: NSObject, AVSpeechSynthesizerDelegate {
+final class SpeechSynthesizerService: NSObject, AVSpeechSynthesizerDelegate, SpeechSynthesizing {
     static let defaultSpeechRate = Double(AVSpeechUtteranceDefaultSpeechRate)
     static let minRatePercent = 70
     static let maxRatePercent = 150
