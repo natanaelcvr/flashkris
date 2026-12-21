@@ -7,17 +7,38 @@ enum VoiceSessionPhase: String, Sendable {
     case idle = "Ready"
     case readingQuestion = "Reading Question"
     case readingChoices = "Reading Choices"
-    case listening = "Listening (A–E)"
+    case listening = "Listening"
     case repeatingChoices = "Repeating Choices"
     case revealing = "Feedback"
+    case awaitingGrade = "Got It or Missed"
+    case awaitingNext = "Explain or Next"
     case explaining = "Explanation"
+    case interrupted = "Audio Interrupted"
     case paused = "Paused"
     case completed = "Session Complete"
+
+    var isAnsweringWindow: Bool {
+        switch self {
+        case .readingQuestion, .readingChoices, .listening, .repeatingChoices:
+            return true
+        case .idle, .revealing, .awaitingGrade, .awaitingNext, .explaining, .interrupted, .paused, .completed:
+            return false
+        }
+    }
+
+    var isActiveLoop: Bool {
+        switch self {
+        case .readingQuestion, .readingChoices, .listening, .repeatingChoices, .revealing, .awaitingGrade, .awaitingNext, .explaining:
+            return true
+        case .idle, .interrupted, .paused, .completed:
+            return false
+        }
+    }
 }
 
-/// Orchestrates the hands-free voice study loop:
-/// Question -> Choices -> Listen (8s timeout, repeat choices once, then pause without error) ->
-/// Validate -> Reveal -> Optional "Explain" -> Daily goal announcement -> Next card.
+/// Orchestrates the hands-free voice study loop for both MCQ (A–F) and open flashcards:
+/// - MCQ: Question -> Choices -> Listen (8s timeout, repeat once, then pause) -> Feedback -> Explain / Next
+/// - Open: Question -> Listen ("reveal"/"answer", 8s timeout, repeat once, then pause) -> Short Answer -> Explain / Got It / Missed
 @MainActor
 @Observable
 final class VoiceStudyController {
@@ -25,25 +46,76 @@ final class VoiceStudyController {
     private(set) var currentCard: CardDTO?
     private(set) var lastTranscript: String = ""
     private(set) var lastFeedback: String = ""
+    private(set) var selectedLetterForCurrentCard: ChoiceLetter?
+    private(set) var lastAnswerWasCorrect: Bool?
+    private(set) var hasRevealedAnswerForCurrentCard: Bool = false
+    private(set) var hasAnsweredCurrentCard: Bool = false
+    private(set) var canAdvanceToNextCard: Bool = false
     private(set) var sessionAnswered: Int = 0
     private(set) var sessionCorrect: Int = 0
     private(set) var remainingCount: Int = 0
+    private(set) var dailyGoalTarget: Int = 50
+    private(set) var micInputLevel: Float = 0
     private(set) var errorMessage: String?
 
-    private let audioSession = AudioSessionManager()
-    private let synthesizer = SpeechSynthesizerService()
-    private let recognizer = SpeechRecognizerService()
-    private let scheduler = FSRSScheduler()
-    private let queueBuilder = StudyQueueBuilder()
+    var isCarPlayConnected: Bool { audioSession.isCarPlayConnected }
+    var routeDisplayName: String { audioSession.routeDisplayName }
+    #if DEBUG
+    var isDebugSimulateCarPlayEnabled: Bool { audioSession.isDebugSimulateCarPlayEnabled }
+    func setDebugSimulateCarPlay(_ enabled: Bool) {
+        audioSession.setDebugSimulateCarPlay(enabled)
+    }
+    #endif
+    var totalAnsweredToday: Int { answeredTodayBeforeSession + sessionAnswered }
+    var canResume: Bool { (phase == .paused || phase == .interrupted) && !queue.isEmpty }
+    var canAnswerCurrentCard: Bool { currentCard != nil && phase.isAnsweringWindow }
+    var canRevealCurrentCard: Bool {
+        guard let card = currentCard else { return false }
+        return card.isOpenCard && !hasRevealedAnswerForCurrentCard && phase.isAnsweringWindow
+    }
+    var canGradeOpenCard: Bool {
+        guard let card = currentCard else { return false }
+        return card.isOpenCard && hasRevealedAnswerForCurrentCard && !hasAnsweredCurrentCard && phase.isActiveLoop
+    }
+    var canExplainCurrentCard: Bool {
+        hasRevealedAnswerForCurrentCard
+            && hasExplanationForCurrentCard
+            && phase != .explaining
+            && phase.isActiveLoop
+            && (canAdvanceToNextCard || canGradeOpenCard)
+    }
+    var hasExplanationForCurrentCard: Bool {
+        guard let explanation = currentCard?.explanation else { return false }
+        return !explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
-    private var queue: [CardDTO] = []
-    private var loopTask: Task<Void, Never>?
-    private var modelContext: ModelContext?
-    private var speechRate: Float = 0.5
-    private var voiceIdentifier: String?
-    private var dailyGoal: Int = 50
-    private var answeredTodayBeforeSession: Int = 0
-    private var announcedDailyGoal: Bool = false
+    @ObservationIgnored var onSessionDidPauseOrFinish: (@MainActor () -> Void)?
+    @ObservationIgnored var onSessionShouldClose: (@MainActor () -> Void)?
+
+    private let audioSession = AudioSessionManager()
+    @ObservationIgnored private let synthesizer = SpeechSynthesizerService()
+    @ObservationIgnored private let recognizer = SpeechRecognizerService()
+    @ObservationIgnored private let scheduler = FSRSScheduler()
+    @ObservationIgnored private let queueBuilder = StudyQueueBuilder()
+
+    @ObservationIgnored private var queue: [CardDTO] = []
+    @ObservationIgnored private var loopTask: Task<Void, Never>?
+    @ObservationIgnored private var loopGeneration: Int = 0
+    @ObservationIgnored private var modelContext: ModelContext?
+    @ObservationIgnored private var speechRate: Float = 0.5
+    @ObservationIgnored private var voiceIdentifier: String?
+    @ObservationIgnored private var answeredTodayBeforeSession: Int = 0
+    @ObservationIgnored private var announcedDailyGoal: Bool = false
+    @ObservationIgnored private var currentCardAnswered: Bool = false
+    @ObservationIgnored private var pausedByInterruption: Bool = false
+    @ObservationIgnored private var pendingManualCommand: VoiceCommand?
+    @ObservationIgnored private var manualWaitContinuation: CheckedContinuation<VoiceCommand?, Never>?
+    @ObservationIgnored private var voiceInputAvailable: Bool = false
+    @ObservationIgnored private var currentCardStartedAt: Date = Date()
+
+    init() {
+        wireAudioCallbacks()
+    }
 
     func startSession(
         cards: [CardDTO],
@@ -51,7 +123,7 @@ final class VoiceStudyController {
         settings: UserSettingsModel,
         answeredToday: Int
     ) {
-        stopSession()
+        stopSession(notifySync: false)
         guard !cards.isEmpty else {
             errorMessage = "No due or new cards available for this selection."
             return
@@ -62,168 +134,648 @@ final class VoiceStudyController {
         self.remainingCount = cards.count
         self.speechRate = Float(settings.speechRate)
         self.voiceIdentifier = settings.voiceIdentifier
-        self.dailyGoal = settings.dailyGoalCards
+        self.dailyGoalTarget = settings.dailyGoalCards
         self.answeredTodayBeforeSession = answeredToday
         self.announcedDailyGoal = answeredToday >= settings.dailyGoalCards
         self.sessionAnswered = 0
         self.sessionCorrect = 0
+        self.lastTranscript = ""
+        self.lastFeedback = ""
+        self.selectedLetterForCurrentCard = nil
+        self.lastAnswerWasCorrect = nil
+        self.hasRevealedAnswerForCurrentCard = false
+        self.hasAnsweredCurrentCard = false
+        self.canAdvanceToNextCard = false
+        self.currentCardAnswered = false
+        self.pausedByInterruption = false
+        self.pendingManualCommand = nil
         self.errorMessage = nil
 
-        loopTask = Task { @MainActor [weak self] in
-            await self?.runLoop()
-        }
+        audioSession.refreshCurrentRoute()
+        launchLoop()
     }
 
     func pauseSession() {
-        loopTask?.cancel()
-        loopTask = nil
-        synthesizer.stop()
-        recognizer.cancel()
-        audioSession.deactivate()
-        phase = .paused
+        pausedByInterruption = false
+        pauseInternal(targetPhase: .paused, notifySync: true)
     }
 
-    func stopSession() {
-        loopTask?.cancel()
-        loopTask = nil
-        synthesizer.stop()
-        recognizer.cancel()
-        audioSession.deactivate()
-        phase = .idle
-        currentCard = nil
-    }
-
-    private func runLoop() async {
-        let granted = await recognizer.requestPermissions()
-        guard granted else {
-            errorMessage = "Microphone and Speech Recognition permissions are required."
-            phase = .idle
+    func resumeSession() {
+        guard phase == .paused || phase == .interrupted else { return }
+        pausedByInterruption = false
+        pendingManualCommand = nil
+        errorMessage = nil
+        if queue.isEmpty {
+            markCompletedAndClearCard()
+            onSessionDidPauseOrFinish?()
             return
         }
+        launchLoop()
+    }
+
+    func stopSession(notifySync: Bool = true) {
+        loopGeneration &+= 1
+        pausedByInterruption = false
+        pendingManualCommand = nil
+        resumeManualWait(with: nil)
+        loopTask?.cancel()
+        loopTask = nil
+        synthesizer.stop()
+        recognizer.cancel()
+        audioSession.deactivate()
+        queue = []
+        remainingCount = 0
+        micInputLevel = 0
+        phase = .idle
+        currentCard = nil
+        selectedLetterForCurrentCard = nil
+        lastAnswerWasCorrect = nil
+        lastTranscript = ""
+        lastFeedback = ""
+        hasRevealedAnswerForCurrentCard = false
+        hasAnsweredCurrentCard = false
+        canAdvanceToNextCard = false
+        currentCardAnswered = false
+        if notifySync {
+            onSessionDidPauseOrFinish?()
+        }
+    }
+
+    // MARK: - Manual Controls (CarPlay buttons & iPhone/Headphones UI)
+
+    func submitManualAnswer(_ letter: ChoiceLetter) {
+        guard canAnswerCurrentCard, let card = currentCard, !card.isOpenCard else { return }
+        let allowed = Set(card.choices.compactMap(\.choiceLetter))
+        guard allowed.contains(letter) else { return }
+        enqueueManualCommand(.answer(letter))
+    }
+
+    func revealCurrentCard() {
+        guard canRevealCurrentCard else { return }
+        enqueueManualCommand(.reveal)
+    }
+
+    func submitOpenCardGrade(isCorrect: Bool) {
+        guard canGradeOpenCard else { return }
+        enqueueManualCommand(isCorrect ? .markCorrect : .markWrong)
+    }
+
+    func repeatCurrentCard() {
+        guard currentCard != nil, phase.isActiveLoop else { return }
+        enqueueManualCommand(.repeatCard)
+    }
+
+    func skipCurrentCard() {
+        guard canAnswerCurrentCard else { return }
+        enqueueManualCommand(.skip)
+    }
+
+    func explainCurrentCard() {
+        guard canExplainCurrentCard else { return }
+        enqueueManualCommand(.explain)
+    }
+
+    func nextCard() {
+        guard canAdvanceToNextCard, phase.isActiveLoop else { return }
+        enqueueManualCommand(.next)
+    }
+
+    // MARK: - Private Loop & Audio Interruption Handling
+
+    private func wireAudioCallbacks() {
+        audioSession.onInterruptionBegan = { [weak self] in
+            self?.handleInterruptionBegan()
+        }
+        audioSession.onInterruptionEnded = { [weak self] shouldResume in
+            self?.handleInterruptionEnded(shouldResume: shouldResume)
+        }
+        audioSession.onRouteDisconnected = { [weak self] in
+            self?.handleRouteDisconnected()
+        }
+    }
+
+    private func handleInterruptionBegan() {
+        guard loopTask != nil, phase.isActiveLoop else { return }
+        pausedByInterruption = true
+        lastFeedback = "Audio interrupted — will resume automatically."
+        pauseInternal(targetPhase: .interrupted, notifySync: false)
+    }
+
+    private func handleInterruptionEnded(shouldResume: Bool) {
+        guard pausedByInterruption else { return }
+        pausedByInterruption = false
+        if shouldResume && !queue.isEmpty {
+            lastFeedback = ""
+            resumeSession()
+        } else {
+            phase = .paused
+            lastFeedback = "Session paused after audio interruption."
+            onSessionDidPauseOrFinish?()
+        }
+    }
+
+    private func handleRouteDisconnected() {
+        guard loopTask != nil || phase == .interrupted else { return }
+        pausedByInterruption = false
+        lastFeedback = "Audio device disconnected — session paused."
+        pauseInternal(targetPhase: .paused, notifySync: true)
+    }
+
+    private func pauseInternal(targetPhase: VoiceSessionPhase, notifySync: Bool) {
+        loopGeneration &+= 1
+        pendingManualCommand = nil
+        resumeManualWait(with: nil)
+        loopTask?.cancel()
+        loopTask = nil
+        synthesizer.stop()
+        recognizer.cancel()
+        audioSession.deactivate()
+
+        if let card = currentCard, !currentCardAnswered {
+            if queue.first?.id != card.id {
+                queue.insert(card, at: 0)
+            }
+        }
+        remainingCount = queue.count
+        micInputLevel = 0
+        if targetPhase == .paused && queue.isEmpty {
+            markCompletedAndClearCard()
+        } else {
+            phase = targetPhase
+        }
+
+        if notifySync {
+            onSessionDidPauseOrFinish?()
+        }
+    }
+
+    private func markCompletedAndClearCard() {
+        currentCard = nil
+        selectedLetterForCurrentCard = nil
+        lastAnswerWasCorrect = nil
+        lastTranscript = ""
+        lastFeedback = ""
+        hasRevealedAnswerForCurrentCard = false
+        hasAnsweredCurrentCard = false
+        canAdvanceToNextCard = false
+        currentCardAnswered = false
+        remainingCount = 0
+        micInputLevel = 0
+        phase = .completed
+    }
+
+    private func enqueueManualCommand(_ command: VoiceCommand) {
+        if let cont = manualWaitContinuation {
+            manualWaitContinuation = nil
+            cont.resume(returning: command)
+            return
+        }
+        pendingManualCommand = command
+        synthesizer.stop()
+        recognizer.cancel()
+    }
+
+    private func resumeManualWait(with command: VoiceCommand?) {
+        let cont = manualWaitContinuation
+        manualWaitContinuation = nil
+        cont?.resume(returning: command)
+    }
+
+    private func waitForManualCommand() async -> VoiceCommand? {
+        if let pending = takePendingManualCommand() {
+            return pending
+        }
+        return await withCheckedContinuation { continuation in
+            self.manualWaitContinuation = continuation
+        }
+    }
+
+    private func takePendingManualCommand() -> VoiceCommand? {
+        let cmd = pendingManualCommand
+        pendingManualCommand = nil
+        return cmd
+    }
+
+    private func launchLoop() {
+        loopGeneration &+= 1
+        let generation = loopGeneration
+        loopTask?.cancel()
+        loopTask = Task { @MainActor [weak self] in
+            await self?.runLoop(generation: generation)
+        }
+    }
+
+    private func speakNormalized(_ rawText: String) async {
+        let spoken = SpeechTextNormalizer.normalize(rawText)
+        await synthesizer.speak(spoken, rate: speechRate, voiceIdentifier: voiceIdentifier)
+    }
+
+    private func runLoop(generation: Int) async {
+        voiceInputAvailable = await recognizer.requestPermissions()
+        guard !Task.isCancelled, generation == loopGeneration else { return }
 
         do {
             try audioSession.activateForStudy()
         } catch {
-            errorMessage = "Unable to activate audio session: \(error.localizedDescription)"
-            phase = .idle
-            return
+            // Audio session activation may fail in headless/simulator environments; keep touch mode usable.
+            voiceInputAvailable = false
         }
 
-        defer { audioSession.deactivate() }
+        defer {
+            if generation == loopGeneration {
+                resumeManualWait(with: nil)
+                audioSession.deactivate()
+                loopTask = nil
+            }
+        }
 
         while !Task.isCancelled && !queue.isEmpty {
             let card = queue.removeFirst()
             currentCard = card
+            currentCardAnswered = false
+            hasRevealedAnswerForCurrentCard = false
+            hasAnsweredCurrentCard = false
+            canAdvanceToNextCard = false
+            currentCardStartedAt = Date()
+            selectedLetterForCurrentCard = nil
+            lastAnswerWasCorrect = nil
             remainingCount = queue.count + 1
             lastTranscript = ""
             lastFeedback = ""
 
-            let shouldContinue = await processCard(card)
-            if !shouldContinue || Task.isCancelled {
-                phase = .paused
+            let outcome = await processCard(card)
+            guard generation == loopGeneration else { return }
+            switch outcome {
+            case .continueSession:
+                continue
+            case .pauseSession:
+                if !currentCardAnswered, queue.first?.id != card.id {
+                    queue.insert(card, at: 0)
+                }
+                remainingCount = queue.count
+                micInputLevel = 0
+                if queue.isEmpty {
+                    markCompletedAndClearCard()
+                } else {
+                    phase = .paused
+                }
+                onSessionDidPauseOrFinish?()
+                return
+            case .stopSession:
+                stopSession(notifySync: true)
+                onSessionShouldClose?()
+                return
+            case .cancelled:
                 return
             }
         }
 
-        if !Task.isCancelled {
-            phase = .completed
+        if !Task.isCancelled && generation == loopGeneration {
+            markCompletedAndClearCard()
             let accuracy = sessionAnswered > 0 ? Int((Double(sessionCorrect) / Double(sessionAnswered)) * 100) : 0
-            await synthesizer.speak(
-                "Session complete. You answered \(sessionAnswered) cards with \(accuracy) percent accuracy.",
-                rate: speechRate,
-                voiceIdentifier: voiceIdentifier
+            await speakNormalized(
+                "Session complete. You answered \(sessionAnswered) cards with \(accuracy) percent accuracy."
             )
+            if generation == loopGeneration {
+                onSessionDidPauseOrFinish?()
+            }
         }
     }
 
-    /// Returns `false` if the user paused or timed out twice.
-    private func processCard(_ card: CardDTO) async -> Bool {
+    private enum CardOutcome {
+        case continueSession
+        case pauseSession
+        case stopSession
+        case cancelled
+    }
+
+    private func processCard(_ card: CardDTO) async -> CardOutcome {
         let allowedLetters = Set(card.choices.compactMap(\.choiceLetter))
-        var repeatedChoicesOnce = false
+        let listenMode: VoiceListenMode = card.isOpenCard ? .openPreReveal : .mcq(allowedLetters: allowedLetters)
+        var repeatedPromptOnce = false
         var shouldReadQuestion = true
 
         while !Task.isCancelled {
-            if shouldReadQuestion {
-                phase = .readingQuestion
-                await synthesizer.speak(card.question, rate: speechRate, voiceIdentifier: voiceIdentifier)
-                if Task.isCancelled { return false }
+            if let manual = takePendingManualCommand() {
+                if let resolved = await handleCommand(
+                    manual,
+                    card: card,
+                    listenStart: currentCardStartedAt,
+                    repeatedPromptOnce: &repeatedPromptOnce,
+                    shouldReadQuestion: &shouldReadQuestion
+                ) {
+                    return resolved
+                }
+                continue
             }
 
-            phase = repeatedChoicesOnce ? .repeatingChoices : .readingChoices
-            let choicesSpeech = card.choices.map { "\($0.letter). \($0.text)." }.joined(separator: " ")
-            await synthesizer.speak(choicesSpeech, rate: speechRate, voiceIdentifier: voiceIdentifier)
-            if Task.isCancelled { return false }
+            if shouldReadQuestion {
+                phase = .readingQuestion
+                await speakNormalized(card.question)
+                if Task.isCancelled { return .cancelled }
+                if let manual = takePendingManualCommand() {
+                    if let resolved = await handleCommand(
+                        manual,
+                        card: card,
+                        listenStart: currentCardStartedAt,
+                        repeatedPromptOnce: &repeatedPromptOnce,
+                        shouldReadQuestion: &shouldReadQuestion
+                    ) {
+                        return resolved
+                    }
+                    continue
+                }
+            }
+
+            if !card.isOpenCard {
+                phase = repeatedPromptOnce ? .repeatingChoices : .readingChoices
+                let choicesSpeech = card.choices.map { "\($0.letter). \($0.text)." }.joined(separator: " ")
+                await speakNormalized(choicesSpeech)
+                if Task.isCancelled { return .cancelled }
+                if let manual = takePendingManualCommand() {
+                    if let resolved = await handleCommand(
+                        manual,
+                        card: card,
+                        listenStart: currentCardStartedAt,
+                        repeatedPromptOnce: &repeatedPromptOnce,
+                        shouldReadQuestion: &shouldReadQuestion
+                    ) {
+                        return resolved
+                    }
+                    continue
+                }
+            }
 
             phase = .listening
             let listenStart = Date()
-            let result = await recognizer.listenOnce(allowedLetters: allowedLetters, timeoutSeconds: 8.0) { [weak self] text in
-                self?.lastTranscript = text
+            let result: SpeechListenResult
+            if voiceInputAvailable {
+                result = await recognizer.listenOnce(
+                    mode: listenMode,
+                    timeoutSeconds: 8.0,
+                    onTranscriptUpdate: { [weak self] text in
+                        self?.lastTranscript = text
+                    },
+                    onAudioLevelUpdate: { [weak self] level in
+                        self?.micInputLevel = level
+                    }
+                )
+                micInputLevel = 0
+            } else {
+                result = .unavailable
             }
-            if Task.isCancelled { return false }
+            if Task.isCancelled { return .cancelled }
+
+            if let manual = takePendingManualCommand() {
+                if let resolved = await handleCommand(
+                    manual,
+                    card: card,
+                    listenStart: listenStart,
+                    repeatedPromptOnce: &repeatedPromptOnce,
+                    shouldReadQuestion: &shouldReadQuestion
+                ) {
+                    return resolved
+                }
+                continue
+            }
 
             switch result {
             case .cancelled:
-                return false
+                return .cancelled
+
+            case .unavailable:
+                if lastFeedback.isEmpty {
+                    let hint: String
+                    if card.isOpenCard {
+                        hint = "tap Reveal when ready."
+                    } else {
+                        let letters = card.choices.map(\.letter).joined(separator: ", ")
+                        hint = "tap \(letters) to answer."
+                    }
+                    if let reason = recognizer.lastUnavailableReason {
+                        lastFeedback = "\(reason) — \(hint)"
+                    } else {
+                        lastFeedback = "Voice input unavailable — \(hint)"
+                    }
+                }
+                guard let manual = await waitForManualCommand(), !Task.isCancelled else {
+                    return .cancelled
+                }
+                if let resolved = await handleCommand(
+                    manual,
+                    card: card,
+                    listenStart: listenStart,
+                    repeatedPromptOnce: &repeatedPromptOnce,
+                    shouldReadQuestion: &shouldReadQuestion
+                ) {
+                    return resolved
+                }
 
             case .timedOut:
-                if !repeatedChoicesOnce {
-                    repeatedChoicesOnce = true
-                    shouldReadQuestion = false
+                if !repeatedPromptOnce {
+                    repeatedPromptOnce = true
+                    shouldReadQuestion = card.isOpenCard
                     continue
                 } else {
                     // Second 8s silence -> pause without counting as wrong
-                    await synthesizer.speak("Session paused.", rate: speechRate, voiceIdentifier: voiceIdentifier)
-                    return false
+                    await speakNormalized("Session paused.")
+                    return .pauseSession
                 }
 
             case .command(let command, _):
-                switch command {
-                case .pause:
-                    await synthesizer.speak("Session paused.", rate: speechRate, voiceIdentifier: voiceIdentifier)
-                    return false
-
-                case .repeatCard:
-                    repeatedChoicesOnce = false
-                    shouldReadQuestion = true
-                    continue
-
-                case .explain:
-                    if let explanation = card.explanation, !explanation.isEmpty {
-                        phase = .explaining
-                        await synthesizer.speak(explanation, rate: speechRate, voiceIdentifier: voiceIdentifier)
-                    } else {
-                        await synthesizer.speak("No explanation available for this card.", rate: speechRate, voiceIdentifier: voiceIdentifier)
-                    }
-                    shouldReadQuestion = false
-                    continue
-
-                case .skip:
-                    let elapsedMs = Int(Date().timeIntervalSince(listenStart) * 1000)
-                    let continueAfterReveal = await handleAnswer(
-                        card: card,
-                        selected: nil,
-                        isCorrect: false,
-                        wasSkipped: true,
-                        responseTimeMs: elapsedMs
-                    )
-                    return continueAfterReveal
-
-                case .answer(let letter):
-                    let elapsedMs = Int(Date().timeIntervalSince(listenStart) * 1000)
-                    let isCorrect = letter.rawValue.caseInsensitiveCompare(card.correctLetter) == .orderedSame
-                    let continueAfterReveal = await handleAnswer(
-                        card: card,
-                        selected: letter,
-                        isCorrect: isCorrect,
-                        wasSkipped: false,
-                        responseTimeMs: elapsedMs
-                    )
-                    return continueAfterReveal
+                if let resolved = await handleCommand(
+                    command,
+                    card: card,
+                    listenStart: listenStart,
+                    repeatedPromptOnce: &repeatedPromptOnce,
+                    shouldReadQuestion: &shouldReadQuestion
+                ) {
+                    return resolved
                 }
             }
         }
 
-        return false
+        return .cancelled
+    }
+
+    /// Returns `nil` to stay on the current card loop, or a `CardOutcome` to finish/pause the card.
+    private func handleCommand(
+        _ command: VoiceCommand,
+        card: CardDTO,
+        listenStart: Date,
+        repeatedPromptOnce: inout Bool,
+        shouldReadQuestion: inout Bool
+    ) async -> CardOutcome? {
+        switch command {
+        case .pause:
+            await speakNormalized("Session paused.")
+            return .pauseSession
+
+        case .stop:
+            await speakNormalized("Session stopped and saved.")
+            return .stopSession
+
+        case .repeatCard:
+            repeatedPromptOnce = false
+            shouldReadQuestion = true
+            return nil
+
+        case .explain:
+            if let explanation = card.explanation, !explanation.isEmpty {
+                phase = .explaining
+                await speakNormalized(explanation)
+            } else {
+                await speakNormalized("No explanation available for this card.")
+            }
+            if Task.isCancelled { return .cancelled }
+            shouldReadQuestion = false
+            return nil
+
+        case .reveal:
+            guard card.isOpenCard else { return nil }
+            hasRevealedAnswerForCurrentCard = true
+            phase = .revealing
+            let shortAnswer = card.resolvedShortAnswer
+            lastFeedback = shortAnswer
+            await speakNormalized(shortAnswer)
+            if Task.isCancelled { return .cancelled }
+            return await waitForOpenGrade(card: card, listenStart: listenStart)
+
+        case .skip:
+            let elapsedMs = max(0, Int(Date().timeIntervalSince(listenStart) * 1000))
+            return await handleAnswer(
+                card: card,
+                selected: nil,
+                isCorrect: false,
+                wasSkipped: true,
+                responseTimeMs: elapsedMs
+            )
+
+        case .answer(let letter):
+            guard !card.isOpenCard, let correctLetter = card.correctLetter else { return nil }
+            let elapsedMs = max(0, Int(Date().timeIntervalSince(listenStart) * 1000))
+            let isCorrect = letter.rawValue.caseInsensitiveCompare(correctLetter) == .orderedSame
+            return await handleAnswer(
+                card: card,
+                selected: letter,
+                isCorrect: isCorrect,
+                wasSkipped: false,
+                responseTimeMs: elapsedMs
+            )
+
+        case .markCorrect, .markWrong, .next:
+            return nil
+        }
+    }
+
+    private func waitForOpenGrade(card: CardDTO, listenStart: Date) async -> CardOutcome {
+        while !Task.isCancelled {
+            phase = .awaitingGrade
+
+            let command: VoiceCommand
+            if let manual = takePendingManualCommand() {
+                command = manual
+            } else if voiceInputAvailable {
+                let result = await recognizer.listenOnce(
+                    mode: .openGrading,
+                    timeoutSeconds: 15.0,
+                    onTranscriptUpdate: { [weak self] text in
+                        self?.lastTranscript = text
+                    },
+                    onAudioLevelUpdate: { [weak self] level in
+                        self?.micInputLevel = level
+                    }
+                )
+                micInputLevel = 0
+                if Task.isCancelled { return .cancelled }
+
+                if let manual = takePendingManualCommand() {
+                    command = manual
+                } else {
+                    switch result {
+                    case .cancelled:
+                        return .cancelled
+                    case .timedOut:
+                        continue
+                    case .unavailable:
+                        guard let manual = await waitForManualCommand(), !Task.isCancelled else {
+                            return .cancelled
+                        }
+                        command = manual
+                    case .command(let spoken, _):
+                        command = spoken
+                    }
+                }
+            } else {
+                guard let manual = await waitForManualCommand(), !Task.isCancelled else {
+                    return .cancelled
+                }
+                command = manual
+            }
+
+            switch command {
+            case .markCorrect, .markWrong:
+                let isCorrect = (command == .markCorrect)
+                let elapsedMs = max(0, Int(Date().timeIntervalSince(listenStart) * 1000))
+                recordOpenGrade(card: card, isCorrect: isCorrect, responseTimeMs: elapsedMs)
+                if !announcedDailyGoal && (answeredTodayBeforeSession + sessionAnswered) >= dailyGoalTarget {
+                    announcedDailyGoal = true
+                    await speakNormalized("Daily goal reached!")
+                    if Task.isCancelled { return .cancelled }
+                }
+                return .continueSession
+
+            case .explain:
+                if let explanation = card.explanation, !explanation.isEmpty {
+                    phase = .explaining
+                    await speakNormalized(explanation)
+                } else {
+                    await speakNormalized("No explanation available for this card.")
+                }
+                if Task.isCancelled { return .cancelled }
+                continue
+
+            case .repeatCard:
+                phase = .revealing
+                await speakNormalized(card.resolvedShortAnswer)
+                if Task.isCancelled { return .cancelled }
+                continue
+
+            case .pause:
+                await speakNormalized("Session paused.")
+                return .pauseSession
+
+            case .stop:
+                await speakNormalized("Session stopped and saved.")
+                return .stopSession
+
+            case .answer, .reveal, .skip, .next:
+                continue
+            }
+        }
+
+        return .cancelled
+    }
+
+    private func recordOpenGrade(card: CardDTO, isCorrect: Bool, responseTimeMs: Int) {
+        currentCardAnswered = true
+        hasAnsweredCurrentCard = true
+        lastAnswerWasCorrect = isCorrect
+        sessionAnswered += 1
+        if isCorrect {
+            sessionCorrect += 1
+        } else {
+            queue = queueBuilder.requeueWrongCard(card, into: queue, offsetRange: 3...5)
+        }
+        remainingCount = queue.count
+
+        persistReview(
+            card: card,
+            selected: nil,
+            isCorrect: isCorrect,
+            wasSkipped: false,
+            responseTimeMs: responseTimeMs
+        )
     }
 
     private func handleAnswer(
@@ -232,14 +784,21 @@ final class VoiceStudyController {
         isCorrect: Bool,
         wasSkipped: Bool,
         responseTimeMs: Int
-    ) async -> Bool {
+    ) async -> CardOutcome {
         phase = .revealing
+        hasRevealedAnswerForCurrentCard = true
+        currentCardAnswered = true
+        hasAnsweredCurrentCard = true
+        canAdvanceToNextCard = false
+        selectedLetterForCurrentCard = selected
+        lastAnswerWasCorrect = isCorrect
         sessionAnswered += 1
         if isCorrect {
             sessionCorrect += 1
         } else {
             queue = queueBuilder.requeueWrongCard(card, into: queue, offsetRange: 3...5)
         }
+        remainingCount = queue.count
 
         persistReview(
             card: card,
@@ -249,42 +808,122 @@ final class VoiceStudyController {
             responseTimeMs: responseTimeMs
         )
 
-        let correctText = card.correctChoice?.text ?? ""
         let feedback: String
-        if isCorrect {
-            feedback = "Correct! \(card.correctLetter), \(correctText)."
-        } else if wasSkipped {
-            feedback = "Skipped. The correct answer is \(card.correctLetter), \(correctText)."
+        if card.isOpenCard {
+            feedback = "Skipped. The answer is \(card.resolvedShortAnswer)"
         } else {
-            feedback = "Wrong. The correct answer is \(card.correctLetter), \(correctText)."
+            let letter = card.correctLetter ?? ""
+            let correctText = card.correctChoice?.text ?? ""
+            if isCorrect {
+                feedback = "Correct! \(letter), \(correctText)."
+            } else if wasSkipped {
+                feedback = "Skipped. The correct answer is \(letter), \(correctText)."
+            } else {
+                feedback = "Wrong. The correct answer is \(letter), \(correctText)."
+            }
         }
         lastFeedback = feedback
-        await synthesizer.speak(feedback, rate: speechRate, voiceIdentifier: voiceIdentifier)
-        if Task.isCancelled { return false }
+        await speakNormalized(feedback)
+        if Task.isCancelled { return .cancelled }
 
         // Announce daily goal once when crossed
-        if !announcedDailyGoal && (answeredTodayBeforeSession + sessionAnswered) >= dailyGoal {
+        if !announcedDailyGoal && (answeredTodayBeforeSession + sessionAnswered) >= dailyGoalTarget {
             announcedDailyGoal = true
-            await synthesizer.speak("Daily goal reached!", rate: speechRate, voiceIdentifier: voiceIdentifier)
-            if Task.isCancelled { return false }
+            await speakNormalized("Daily goal reached!")
+            if Task.isCancelled { return .cancelled }
         }
 
-        // Brief 3-second window to say "explain" or "pause" if the card has an explanation
-        if let explanation = card.explanation, !explanation.isEmpty {
-            let followUp = await recognizer.listenOnce(allowedLetters: [], timeoutSeconds: 3.0) { [weak self] text in
-                self?.lastTranscript = text
+        // Answer reading is finished: enable Next and wait explicitly for "explain" or "next" (never auto-advance).
+        canAdvanceToNextCard = true
+        return await waitForExplainOrNext(card: card)
+    }
+
+    private func waitForExplainOrNext(card: CardDTO) async -> CardOutcome {
+        while !Task.isCancelled {
+            phase = .awaitingNext
+
+            let command: VoiceCommand
+            if let manual = takePendingManualCommand() {
+                command = manual
+            } else if voiceInputAvailable {
+                let result = await recognizer.listenOnce(
+                    mode: .postAnswer,
+                    timeoutSeconds: 15.0,
+                    onTranscriptUpdate: { [weak self] text in
+                        self?.lastTranscript = text
+                    },
+                    onAudioLevelUpdate: { [weak self] level in
+                        self?.micInputLevel = level
+                    }
+                )
+                micInputLevel = 0
+                if Task.isCancelled { return .cancelled }
+
+                if let manual = takePendingManualCommand() {
+                    command = manual
+                } else {
+                    switch result {
+                    case .cancelled:
+                        return .cancelled
+                    case .timedOut:
+                        // Stay on this card until the user explicitly says or taps "explain", "next", or "pause".
+                        continue
+                    case .unavailable:
+                        guard let manual = await waitForManualCommand(), !Task.isCancelled else {
+                            return .cancelled
+                        }
+                        command = manual
+                    case .command(let spoken, _):
+                        command = spoken
+                    }
+                }
+            } else {
+                guard let manual = await waitForManualCommand(), !Task.isCancelled else {
+                    return .cancelled
+                }
+                command = manual
             }
-            if case .command(.pause, _) = followUp {
-                await synthesizer.speak("Session paused.", rate: speechRate, voiceIdentifier: voiceIdentifier)
-                return false
-            }
-            if case .command(.explain, _) = followUp {
-                phase = .explaining
-                await synthesizer.speak(explanation, rate: speechRate, voiceIdentifier: voiceIdentifier)
+
+            switch command {
+            case .next:
+                return .continueSession
+
+            case .explain:
+                if let explanation = card.explanation, !explanation.isEmpty {
+                    phase = .explaining
+                    await speakNormalized(explanation)
+                } else {
+                    await speakNormalized("No explanation available for this card.")
+                }
+                if Task.isCancelled { return .cancelled }
+
+                if let manual = takePendingManualCommand() {
+                    if manual == .next { return .continueSession }
+                    if manual == .pause {
+                        await speakNormalized("Session paused.")
+                        return .pauseSession
+                    }
+                    if manual == .stop {
+                        await speakNormalized("Session stopped and saved.")
+                        return .stopSession
+                    }
+                }
+                continue
+
+            case .pause:
+                await speakNormalized("Session paused.")
+                return .pauseSession
+
+            case .stop:
+                await speakNormalized("Session stopped and saved.")
+                return .stopSession
+
+            case .answer, .reveal, .markCorrect, .markWrong, .repeatCard, .skip:
+                continue
             }
         }
 
-        return !Task.isCancelled
+        return .cancelled
     }
 
     private func persistReview(

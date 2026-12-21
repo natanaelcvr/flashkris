@@ -36,10 +36,17 @@ enum DeckImporter {
             context.insert(CardModel(
                 id: card.id,
                 deckId: payload.id,
+                cardType: card.cardType,
                 categoryPath: card.categoryPath,
                 question: card.question,
+                questionImage: card.questionImage,
+                questionImages: card.questionImages,
                 choices: card.choices,
                 correctLetter: card.correctLetter,
+                answer: card.answer,
+                answerImage: card.answerImage,
+                answerImages: card.answerImages,
+                answerTable: card.answerTable,
                 explanation: card.explanation,
                 tags: card.tags
             ))

@@ -25,35 +25,71 @@ final class DeckModel {
 final class CardModel {
     @Attribute(.unique) var id: String
     var deckId: String
+    var cardTypeRaw: String?
     var categoryPathJSON: Data
     var question: String
+    var questionImage: String?
+    var questionImagesJSON: Data?
     var choicesJSON: Data
     var correctLetter: String
+    var answer: String?
+    var answerImage: String?
+    var answerImagesJSON: Data?
+    var answerTableJSON: Data?
     var explanation: String?
     var tagsJSON: Data
 
     init(
         id: String,
         deckId: String,
+        cardType: CardType = .mcq,
         categoryPath: [String],
         question: String,
-        choices: [ChoiceDTO],
-        correctLetter: String,
-        explanation: String?,
-        tags: [String]
+        questionImage: String? = nil,
+        questionImages: [String] = [],
+        choices: [ChoiceDTO] = [],
+        correctLetter: String? = nil,
+        answer: String? = nil,
+        answerImage: String? = nil,
+        answerImages: [String] = [],
+        answerTable: CardTableDTO? = nil,
+        explanation: String? = nil,
+        tags: [String] = []
     ) {
         self.id = id
         self.deckId = deckId
+        self.cardTypeRaw = cardType.rawValue
         self.categoryPathJSON = (try? JSONEncoder().encode(categoryPath)) ?? Data("[]".utf8)
         self.question = question
+        self.questionImage = questionImage
+        self.questionImagesJSON = questionImages.isEmpty ? nil : (try? JSONEncoder().encode(questionImages))
         self.choicesJSON = (try? JSONEncoder().encode(choices)) ?? Data("[]".utf8)
-        self.correctLetter = correctLetter.uppercased()
+        self.correctLetter = correctLetter?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        self.answer = answer
+        self.answerImage = answerImage
+        self.answerImagesJSON = answerImages.isEmpty ? nil : (try? JSONEncoder().encode(answerImages))
+        self.answerTableJSON = answerTable.flatMap { try? JSONEncoder().encode($0) }
         self.explanation = explanation
         self.tagsJSON = (try? JSONEncoder().encode(tags)) ?? Data("[]".utf8)
     }
 
     var categoryPath: [String] {
         (try? JSONDecoder().decode([String].self, from: categoryPathJSON)) ?? []
+    }
+
+    var questionImages: [String] {
+        guard let questionImagesJSON else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: questionImagesJSON)) ?? []
+    }
+
+    var answerImages: [String] {
+        guard let answerImagesJSON else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: answerImagesJSON)) ?? []
+    }
+
+    var answerTable: CardTableDTO? {
+        guard let answerTableJSON else { return nil }
+        return try? JSONDecoder().decode(CardTableDTO.self, from: answerTableJSON)
     }
 
     var choices: [ChoiceDTO] {
@@ -65,12 +101,22 @@ final class CardModel {
     }
 
     func toDTO() -> CardDTO {
-        CardDTO(
+        let decodedChoices = choices
+        let resolvedType = cardTypeRaw.flatMap(CardType.init(rawValue:)) ?? (decodedChoices.isEmpty ? .open : .mcq)
+        let normalizedLetter = correctLetter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return CardDTO(
             id: id,
+            cardType: resolvedType,
             categoryPath: categoryPath,
             question: question,
-            choices: choices,
-            correctLetter: correctLetter,
+            questionImage: questionImage,
+            questionImages: questionImages,
+            choices: decodedChoices,
+            correctLetter: normalizedLetter.isEmpty ? nil : normalizedLetter,
+            answer: answer,
+            answerImage: answerImage,
+            answerImages: answerImages,
+            answerTable: answerTable,
             explanation: explanation,
             tags: tags
         )
@@ -197,17 +243,43 @@ final class CategoryGroupModel {
     var categoryPrefixesJSON: Data
     var updatedAt: String
     var deleted: Bool
+    var synced: Bool = false
 
-    init(id: String = UUID().uuidString, name: String, categoryPrefixes: [[String]], updatedAt: String = ISO8601.format(Date()), deleted: Bool = false) {
+    init(
+        id: String = UUID().uuidString,
+        name: String,
+        categoryPrefixes: [[String]],
+        updatedAt: String = ISO8601.format(Date()),
+        deleted: Bool = false,
+        synced: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.categoryPrefixesJSON = (try? JSONEncoder().encode(categoryPrefixes)) ?? Data("[]".utf8)
         self.updatedAt = updatedAt
         self.deleted = deleted
+        self.synced = synced
     }
 
     var categoryPrefixes: [[String]] {
         (try? JSONDecoder().decode([[String]].self, from: categoryPrefixesJSON)) ?? []
+    }
+
+    func updatePrefixes(_ prefixes: [[String]]) {
+        categoryPrefixesJSON = (try? JSONEncoder().encode(prefixes)) ?? Data("[]".utf8)
+    }
+
+    func markDirty(now: Date = Date()) {
+        updatedAt = ISO8601.format(now)
+        synced = false
+    }
+
+    func apply(dto: CategoryGroupDTO, synced: Bool) {
+        name = dto.name
+        updatePrefixes(dto.categoryPrefixes)
+        updatedAt = dto.updatedAt
+        deleted = dto.deleted
+        self.synced = synced
     }
 
     func toDTO() -> CategoryGroupDTO {
@@ -231,6 +303,7 @@ final class UserSettingsModel {
     var serverURL: String
     var lastSyncCursor: String?
     var updatedAt: String
+    var synced: Bool = true
 
     init(
         key: String = "default",
@@ -240,7 +313,8 @@ final class UserSettingsModel {
         voiceIdentifier: String? = nil,
         serverURL: String = "",
         lastSyncCursor: String? = nil,
-        updatedAt: String = ISO8601.format(Date())
+        updatedAt: String = "1970-01-01T00:00:00Z",
+        synced: Bool = true
     ) {
         self.key = key
         self.dailyGoalCards = dailyGoalCards
@@ -250,5 +324,30 @@ final class UserSettingsModel {
         self.serverURL = serverURL
         self.lastSyncCursor = lastSyncCursor
         self.updatedAt = updatedAt
+        self.synced = synced
+    }
+
+    func markDirty(now: Date = Date()) {
+        updatedAt = ISO8601.format(now)
+        synced = false
+    }
+
+    func apply(dto: UserSettingsDTO, synced: Bool) {
+        dailyGoalCards = dto.dailyGoalCards
+        dailyNewCardsLimit = dto.dailyNewCardsLimit
+        speechRate = dto.speechRate
+        voiceIdentifier = dto.voiceIdentifier
+        updatedAt = dto.updatedAt
+        self.synced = synced
+    }
+
+    func toDTO() -> UserSettingsDTO {
+        UserSettingsDTO(
+            dailyGoalCards: dailyGoalCards,
+            dailyNewCardsLimit: dailyNewCardsLimit,
+            speechRate: speechRate,
+            voiceIdentifier: voiceIdentifier,
+            updatedAt: updatedAt
+        )
     }
 }
