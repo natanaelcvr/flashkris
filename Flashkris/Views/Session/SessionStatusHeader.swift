@@ -2,8 +2,6 @@ import SwiftUI
 
 struct SessionStatusHeader: View {
     let phase: VoiceSessionPhase
-    let routeName: String
-    let isCarPlay: Bool
     let isListeningWhilePaused: Bool
     let micInputLevel: Float
     let answeredToday: Int
@@ -61,7 +59,7 @@ struct SessionStatusHeader: View {
                 .padding(.vertical, FlashkrisTheme.Spacing.sm)
                 .background(
                     isMicActive
-                        ? AnyShapeStyle(FlashkrisTheme.Colors.correct.opacity(isCarPlay ? 0.24 : 0.16))
+                        ? AnyShapeStyle(FlashkrisTheme.Colors.correct.opacity(0.16))
                         : AnyShapeStyle(.thinMaterial),
                     in: Capsule()
                 )
@@ -75,20 +73,12 @@ struct SessionStatusHeader: View {
 
                 Spacer(minLength: FlashkrisTheme.Spacing.xs)
 
-                Label(routeName, systemImage: isCarPlay ? "car.fill" : "speaker.wave.2.fill")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, FlashkrisTheme.Spacing.sm)
-                    .padding(.vertical, FlashkrisTheme.Spacing.xs)
-                    .background(Color(.tertiarySystemFill), in: Capsule())
-
                 Button("Exit", role: .destructive, action: onExit)
                     .font(.subheadline.bold())
                     .foregroundStyle(FlashkrisTheme.Colors.wrong)
                     .padding(.horizontal, FlashkrisTheme.Spacing.md)
                     .frame(minWidth: 44, minHeight: 44)
-                    .background(FlashkrisTheme.Colors.wrong.opacity(isCarPlay ? 0.20 : 0.12), in: Capsule())
+                    .background(FlashkrisTheme.Colors.wrong.opacity(0.12), in: Capsule())
                     .keyboardShortcut(.escape, modifiers: [])
             }
 

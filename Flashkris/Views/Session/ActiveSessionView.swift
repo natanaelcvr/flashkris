@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct ActiveSessionView: View {
-    @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(VoiceStudyController.self) private var controller
+
+    @State private var screenManager = SessionScreenManager()
 
     let onClose: () -> Void
 
@@ -10,32 +12,42 @@ struct ActiveSessionView: View {
         VStack(spacing: FlashkrisTheme.Spacing.lg) {
             SessionStatusHeader(
                 phase: controller.phase,
-                routeName: controller.routeDisplayName,
-                isCarPlay: controller.isCarPlayConnected,
                 isListeningWhilePaused: controller.isListeningWhilePaused,
                 micInputLevel: controller.micInputLevel,
                 answeredToday: controller.totalAnsweredToday,
                 dailyGoal: controller.dailyGoalTarget,
                 remainingCount: controller.remainingCount,
-                onExit: onClose
+                onExit: handleExit
             )
 
-            if controller.isCarPlayConnected {
-                CarPlaySessionBody(controller: controller)
-            } else {
-                StandardSessionBody(controller: controller)
-            }
+            SessionBody(controller: controller)
 
             SessionActionControls(controller: controller)
         }
         .padding(.horizontal, FlashkrisTheme.Spacing.lg)
         .padding(.vertical, FlashkrisTheme.Spacing.md)
         .background(
-            controller.isCarPlayConnected
-                ? FlashkrisTheme.Colors.hudBackground
-                : Color(.systemGroupedBackground),
+            Color(.systemGroupedBackground),
             ignoresSafeAreaEdges: .all
         )
-        .environment(\.colorScheme, controller.isCarPlayConnected ? .dark : systemColorScheme)
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                screenManager.handleUserInteraction()
+            }
+        )
+        .onAppear {
+            screenManager.beginSession()
+        }
+        .onDisappear {
+            screenManager.endSession()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            screenManager.handleScenePhaseChange(newPhase)
+        }
+    }
+
+    private func handleExit() {
+        screenManager.endSession()
+        onClose()
     }
 }

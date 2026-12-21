@@ -30,10 +30,5 @@ enum FlashkrisTheme {
         static let explain = Color.orange
         static let correct = Color.green
         static let wrong = Color.red
-
-        // High-contrast automotive HUD surface colors for CarPlay mode
-        static let hudBackground = Color(red: 0.047, green: 0.067, blue: 0.114)
-        static let hudSurface = Color(red: 0.086, green: 0.122, blue: 0.188)
-        static let hudBorder = Color.white.opacity(0.14)
     }
 }

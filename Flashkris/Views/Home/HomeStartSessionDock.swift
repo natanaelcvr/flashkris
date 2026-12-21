@@ -1,20 +1,16 @@
 import SwiftUI
 
 struct HomeStartSessionDock: View {
-    let isCarPlayConnected: Bool
     let isDisabled: Bool
     let action: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             Button(action: action) {
-                Label(
-                    isCarPlayConnected ? "Start CarPlay Session" : "Start Study Session",
-                    systemImage: "play.fill"
-                )
-                .font(.headline.bold())
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .padding(.vertical, FlashkrisTheme.Spacing.xs)
+                Label("Start Study Session", systemImage: "play.fill")
+                    .font(.headline.bold())
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.vertical, FlashkrisTheme.Spacing.xs)
             }
             .buttonStyle(.borderedProminent)
             .clipShape(.rect(cornerRadius: FlashkrisTheme.Radius.large))

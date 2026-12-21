@@ -29,9 +29,6 @@ struct SettingsView: View {
             }
             .onDisappear {
                 audioTester.stopVoicePreview()
-                #if DEBUG
-                audioTester.stopMicTest()
-                #endif
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {

@@ -6,17 +6,6 @@ import Foundation
 actor AudioSessionActor {
     static let shared = AudioSessionActor()
 
-    /// Declares the audio category without activating the session so iOS populates CarPlay/Bluetooth
-    /// routes and `availableInputs` on launch without interrupting active car audio.
-    func prepareCategory(
-        category: AVAudioSession.Category,
-        mode: AVAudioSession.Mode,
-        options: AVAudioSession.CategoryOptions
-    ) {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(category, mode: mode, options: options)
-    }
-
     func activate(
         category: AVAudioSession.Category,
         mode: AVAudioSession.Mode,

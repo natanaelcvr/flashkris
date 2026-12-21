@@ -11,7 +11,6 @@ struct SettingsFormContent: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(SyncCoordinator.self) private var syncCoordinator
-    @Environment(VoiceStudyController.self) private var voiceController
 
     @Bindable var settings: UserSettingsModel
     let audioTester: SettingsAudioTester
@@ -20,9 +19,6 @@ struct SettingsFormContent: View {
     @State private var connectionStatus: String?
     @State private var speechRatePercent: Int = 100
     @State private var selectedVoiceTag: String = ""
-    #if DEBUG
-    @State private var simulateCarPlay: Bool = false
-    #endif
     @FocusState private var focusedField: SyncField?
 
     private var formattedRatePercent: String {
@@ -122,42 +118,6 @@ struct SettingsFormContent: View {
             } header: {
                 Text("TVBox Homelab Sync (Tailscale)")
             }
-
-            #if DEBUG
-            Section {
-                Toggle("Simulate CarPlay Mode", isOn: $simulateCarPlay)
-
-                Button(action: audioTester.toggleMicTest) {
-                    HStack {
-                        Label(
-                            audioTester.isTestingMic ? "Stop Microphone Test" : "Test Microphone & Voice",
-                            systemImage: audioTester.isTestingMic ? "stop.circle.fill" : "mic.fill"
-                        )
-                        Spacer()
-                        if audioTester.isTestingMic {
-                            ProgressView(value: Double(audioTester.micTestLevel), total: 1.0)
-                                .frame(width: 72)
-                                .tint(FlashkrisTheme.Colors.correct)
-                        }
-                    }
-                }
-
-                if !audioTester.micTestTranscript.isEmpty {
-                    Text("Heard: \"\(audioTester.micTestTranscript)\"")
-                        .font(.footnote)
-                }
-
-                if let micTestResult = audioTester.micTestResult {
-                    Text(micTestResult)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Developer Testing")
-            } footer: {
-                Text("Speech recognizer: \(audioTester.recognizerDiagnosticSummary). Say A–F, \"repeat\", \"skip\", \"explain\", \"pause\", \"resume\", \"exit\", or \"close\".")
-            }
-            #endif
         }
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
@@ -189,21 +149,12 @@ struct SettingsFormContent: View {
         .onChange(of: audioTester.installedQualityVoices) { _, _ in
             syncSelectedVoiceTag()
         }
-        #if DEBUG
-        .onChange(of: simulateCarPlay) { _, enabled in
-            guard voiceController.isDebugSimulateCarPlayEnabled != enabled else { return }
-            voiceController.setDebugSimulateCarPlay(enabled)
-        }
-        #endif
     }
 
     private func syncLocalControlsFromModel() {
         apiTokenInput = KeychainTokenStore.load() ?? ""
         speechRatePercent = SpeechSynthesizerService.ratePercentage(for: settings.speechRate)
         syncSelectedVoiceTag()
-        #if DEBUG
-        simulateCarPlay = voiceController.isDebugSimulateCarPlayEnabled
-        #endif
     }
 
     private func syncSelectedVoiceTag() {

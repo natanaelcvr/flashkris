@@ -38,7 +38,6 @@ struct RootTabView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
-            controller.refreshAudioRoute()
             Task {
                 await syncCoordinator.sync(modelContext: modelContext, silent: true)
             }

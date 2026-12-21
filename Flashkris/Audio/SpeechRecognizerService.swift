@@ -27,15 +27,6 @@ final class SpeechRecognizerService: SpeechRecognizing {
     private var activeContinuation: CheckedContinuation<SpeechListenResult, Never>?
     private var listenGeneration: Int = 0
 
-    var diagnosticSummary: String {
-        guard let recognizer else {
-            return "en-US recognizer unavailable"
-        }
-        let available = recognizer.isAvailable ? "Available" : "Unavailable"
-        let onDevice = recognizer.supportsOnDeviceRecognition ? "On-device" : "Server fallback"
-        return "en-US · \(available) · \(onDevice)"
-    }
-
     func requestPermissions() async -> Bool {
         let speechStatus = await Self.requestSpeechAuthorizationStatus()
         let micOK = await AVAudioApplication.requestRecordPermission()

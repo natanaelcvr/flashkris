@@ -1,8 +1,8 @@
 import SwiftUI
 import FlashkrisCore
 
-/// Standard handheld mode: displays full question card, optional images, and A–F options or Open reveal.
-struct StandardSessionBody: View {
+/// Displays the active question card, optional images, and A–F options or Open reveal.
+struct SessionBody: View {
     let controller: VoiceStudyController
 
     @AccessibilityFocusState private var isQuestionFocused: Bool

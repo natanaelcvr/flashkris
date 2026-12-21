@@ -61,9 +61,7 @@ struct HomeView: View {
                         hierarchyPrefixes: viewModel.hierarchyPrefixes,
                         readyCount: viewModel.queuedCards.count,
                         remainingNewToday: viewModel.remainingNewToday,
-                        dailyNewLimit: dailyNewLimit,
-                        routeDisplayName: controller.routeDisplayName,
-                        isCarPlayConnected: controller.isCarPlayConnected
+                        dailyNewLimit: dailyNewLimit
                     )
                 }
 
@@ -77,7 +75,6 @@ struct HomeView: View {
             .navigationTitle("Flashkris")
             .safeAreaInset(edge: .bottom) {
                 HomeStartSessionDock(
-                    isCarPlayConnected: controller.isCarPlayConnected,
                     isDisabled: viewModel.queuedCards.isEmpty
                 ) {
                     startSession()

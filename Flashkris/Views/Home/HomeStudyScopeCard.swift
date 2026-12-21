@@ -9,8 +9,6 @@ struct HomeStudyScopeCard: View {
     let readyCount: Int
     let remainingNewToday: Int
     let dailyNewLimit: Int
-    let routeDisplayName: String
-    let isCarPlayConnected: Bool
 
     var body: some View {
         Group {
@@ -71,15 +69,6 @@ struct HomeStudyScopeCard: View {
             LabeledContent("New cards left today") {
                 Text("\(remainingNewToday) / \(dailyNewLimit)")
                     .monospacedDigit()
-            }
-
-            LabeledContent("Audio output") {
-                Label(
-                    routeDisplayName,
-                    systemImage: isCarPlayConnected ? "car.fill" : "speaker.wave.2.fill"
-                )
-                .labelStyle(.titleAndIcon)
-                .foregroundStyle(isCarPlayConnected ? Color.accentColor : .secondary)
             }
         }
     }

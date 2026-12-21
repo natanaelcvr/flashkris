@@ -30,18 +30,6 @@ final class VoiceStudyController {
     private(set) var isListeningWhilePaused: Bool = false
     private(set) var errorMessage: String?
 
-    var isCarPlayConnected: Bool { audioSession.isCarPlayConnected }
-    var routeDisplayName: String { audioSession.routeDisplayName }
-
-    func refreshAudioRoute() {
-        audioSession.refreshCurrentRoute()
-    }
-    #if DEBUG
-    var isDebugSimulateCarPlayEnabled: Bool { audioSession.isDebugSimulateCarPlayEnabled }
-    func setDebugSimulateCarPlay(_ enabled: Bool) {
-        audioSession.setDebugSimulateCarPlay(enabled)
-    }
-    #endif
     var totalAnsweredToday: Int { answeredTodayBeforeSession + sessionAnswered }
     var canResume: Bool { (phase == .paused || phase == .interrupted) && !queue.isEmpty }
     var canAnswerCurrentCard: Bool { currentCard != nil && phase.isAnsweringWindow }
@@ -138,7 +126,6 @@ final class VoiceStudyController {
         self.pendingManualCommand = nil
         self.errorMessage = nil
 
-        audioSession.refreshCurrentRoute()
         launchLoop()
     }
 
@@ -190,7 +177,7 @@ final class VoiceStudyController {
         }
     }
 
-    // MARK: - Manual Controls (CarPlay buttons & iPhone/Headphones UI)
+    // MARK: - Manual Controls
 
     func submitManualAnswer(_ letter: ChoiceLetter) {
         guard canAnswerCurrentCard, let card = currentCard, !card.isOpenCard else { return }
