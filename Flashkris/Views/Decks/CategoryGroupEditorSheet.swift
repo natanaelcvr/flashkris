@@ -31,7 +31,7 @@ struct CategoryGroupEditorSheet: View {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return availablePrefixes }
         return availablePrefixes.filter {
-            $0.joined(separator: " › ").localizedCaseInsensitiveContains(query)
+            $0.joined(separator: " › ").localizedStandardContains(query)
         }
     }
 

@@ -13,10 +13,8 @@ struct ReportsView: View {
 
     let onStartSession: () -> Void
 
+    @State private var viewModel = ReportsViewModel()
     @State private var selectedMetric: HistoryChartMetric = .volume
-
-    private let calculator = StatsCalculator()
-    private let queueBuilder = StudyQueueBuilder()
 
     private var activeSettings: UserSettingsModel? {
         settingsList.first
@@ -30,101 +28,84 @@ struct ReportsView: View {
         activeSettings?.dailyNewCardsLimit ?? 20
     }
 
-    var body: some View {
-        let cardDTOs = cards.map { $0.toDTO() }
-        let cardsByID = Dictionary(uniqueKeysWithValues: cardDTOs.map { ($0.id, $0) })
-        let questionsByID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0.question) })
-        let reviewDTOs = reviews.map { $0.toDTO() }
-        let today = calculator.todayStats(reviews: reviewDTOs, dailyGoal: dailyGoal)
-        let history30 = calculator.history(reviews: reviewDTOs, days: 30)
-        let activeHistory30 = history30.filter { $0.answeredCount > 0 }
-        let categoryStats = calculator.accuracyByCategory(reviews: reviewDTOs)
-        let mostMissed = calculator.mostMissedCards(reviews: reviewDTOs, limit: 25)
-        let rankedMissedCards = mostMissed.compactMap { cardsByID[$0.cardId] }
+    private var refreshToken: Int {
+        var hasher = Hasher()
+        hasher.combine(cards.count)
+        hasher.combine(reviews.count)
+        hasher.combine(dailyGoal)
+        return hasher.finalize()
+    }
 
+    var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ReportsTodayStrip(today: today)
+                    ReportsTodayStrip(today: viewModel.today)
                 }
 
                 Section("Last 30 Days") {
                     ReportsHistoryChartSection(
                         selectedMetric: $selectedMetric,
-                        history30: history30,
-                        activeHistory30: activeHistory30,
-                        dailyGoal: today.dailyGoal
+                        history30: viewModel.history30,
+                        activeHistory30: viewModel.activeHistory30,
+                        dailyGoal: viewModel.today.dailyGoal
                     )
                 }
 
                 Section("Weakest Categories") {
                     ReportsCategorySection(
-                        categoryStats: categoryStats,
-                        onPracticeCategory: { categoryPath in
-                            startCategorySession(
-                                categoryPath: categoryPath,
-                                cardDTOs: cardDTOs,
-                                reviewDTOs: reviewDTOs,
-                                answeredToday: today.answeredCount
-                            )
-                        }
+                        categoryStats: viewModel.categoryStats,
+                        onPracticeCategory: startCategorySession
                     )
                 }
 
                 Section("Most-Missed Cards") {
                     ReportsMostMissedSection(
-                        mostMissed: mostMissed,
-                        rankedMissedCards: rankedMissedCards,
-                        questionsByID: questionsByID,
-                        onPracticeMissed: {
-                            startMissedSession(
-                                cards: rankedMissedCards,
-                                answeredToday: today.answeredCount
-                            )
-                        }
+                        mostMissed: viewModel.mostMissed,
+                        rankedMissedCards: viewModel.rankedMissedCards,
+                        questionsByID: viewModel.questionsByID,
+                        onPracticeMissed: startMissedSession
                     )
                 }
             }
             .navigationTitle("Reports")
+            .task(id: refreshToken) {
+                refreshSnapshot()
+            }
+            .onAppear {
+                refreshSnapshot()
+            }
         }
     }
 
-    private func startMissedSession(cards: [CardDTO], answeredToday: Int) {
+    private func refreshSnapshot() {
+        viewModel.refresh(cards: cards, reviews: reviews, dailyGoal: dailyGoal)
+    }
+
+    private func startMissedSession() {
         let resolvedSettings = activeSettings ?? DeckImporter.ensureSettings(in: modelContext)
         controller.startSession(
-            cards: cards,
+            cards: viewModel.rankedMissedCards,
             modelContext: modelContext,
             settings: resolvedSettings,
-            answeredToday: answeredToday
+            answeredToday: viewModel.today.answeredCount
         )
         onStartSession()
     }
 
-    private func startCategorySession(
-        categoryPath: [String],
-        cardDTOs: [CardDTO],
-        reviewDTOs: [ReviewLogDTO],
-        answeredToday: Int
-    ) {
+    private func startCategorySession(categoryPath: [String]) {
         let resolvedSettings = activeSettings ?? DeckImporter.ensureSettings(in: modelContext)
-        let stateMap = Dictionary(uniqueKeysWithValues: states.map { ($0.cardId, $0.toDTO()) })
-        let remainingNew = calculator.remainingNewCardsLimit(reviews: reviewDTOs, dailyLimit: dailyNewLimit)
-        let scope: StudyScope = categoryPath == ["Uncategorized"] ? .all : .categoryPrefix(categoryPath)
-        var scopedCards = queueBuilder.buildQueue(
-            cards: cardDTOs,
-            statesByCardID: stateMap,
-            scope: scope,
-            remainingNewLimit: remainingNew
+        let scopedCards = viewModel.buildCategorySessionCards(
+            categoryPath: categoryPath,
+            states: states,
+            dailyNewLimit: dailyNewLimit
         )
-        if scopedCards.isEmpty {
-            scopedCards = cardDTOs.filter { scope.matches(card: $0) }
-        }
         guard !scopedCards.isEmpty else { return }
         controller.startSession(
             cards: scopedCards,
             modelContext: modelContext,
             settings: resolvedSettings,
-            answeredToday: answeredToday
+            answeredToday: viewModel.today.answeredCount
         )
         onStartSession()
     }

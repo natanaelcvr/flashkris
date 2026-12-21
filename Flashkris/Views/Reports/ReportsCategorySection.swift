@@ -38,7 +38,7 @@ struct ReportsCategorySection: View {
                                         .foregroundStyle(FlashkrisTheme.Colors.wrong)
                                         .accessibilityHidden(true)
                                 }
-                                Text("\(Int(stat.accuracyPercent.rounded()))%")
+                                Text(stat.accuracyFraction, format: .percent.precision(.fractionLength(0)))
                                     .font(.headline)
                                     .monospacedDigit()
                                     .foregroundStyle(isWeak ? FlashkrisTheme.Colors.wrong : .primary)

@@ -2,6 +2,8 @@ import SwiftUI
 import FlashkrisCore
 
 struct ReportsTodayStrip: View {
+    @ScaledMetric(relativeTo: .body) private var ringSize: CGFloat = 32
+
     let today: TodayStats
 
     private var progressFraction: Double {
@@ -14,6 +16,8 @@ struct ReportsTodayStrip: View {
     }
 
     var body: some View {
+        let scaledRing = min(ringSize, 44)
+
         HStack(spacing: FlashkrisTheme.Spacing.md) {
             kpiCard(
                 accessibilityText: "Today: \(today.answeredCount) of \(today.dailyGoal) cards"
@@ -22,7 +26,7 @@ struct ReportsTodayStrip: View {
                     progress: progressFraction,
                     tint: ringColor,
                     lineWidth: FlashkrisTheme.Stroke.miniRing,
-                    size: 32
+                    size: scaledRing
                 )
                 Text("\(today.answeredCount)/\(today.dailyGoal)")
                     .font(.headline.bold())
@@ -34,14 +38,14 @@ struct ReportsTodayStrip: View {
             }
 
             kpiCard(
-                accessibilityText: "Today's accuracy: \(Int(today.accuracyPercent.rounded())) percent"
+                accessibilityText: "Today's accuracy: \(today.accuracyFraction.formatted(.percent.precision(.fractionLength(0))))"
             ) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title2)
                     .foregroundStyle(FlashkrisTheme.Colors.correct)
-                    .frame(height: 32)
+                    .frame(height: scaledRing)
                     .accessibilityHidden(true)
-                Text("\(Int(today.accuracyPercent.rounded()))%")
+                Text(today.accuracyFraction, format: .percent.precision(.fractionLength(0)))
                     .font(.headline.bold())
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -56,7 +60,7 @@ struct ReportsTodayStrip: View {
                 Image(systemName: "flame.fill")
                     .font(.title2)
                     .foregroundStyle(FlashkrisTheme.Colors.streak)
-                    .frame(height: 32)
+                    .frame(height: scaledRing)
                     .accessibilityHidden(true)
                 Text("\(today.currentStreakDays)d")
                     .font(.headline.bold())

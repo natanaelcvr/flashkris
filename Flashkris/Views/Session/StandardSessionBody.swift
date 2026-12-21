@@ -5,6 +5,8 @@ import FlashkrisCore
 struct StandardSessionBody: View {
     let controller: VoiceStudyController
 
+    @AccessibilityFocusState private var isQuestionFocused: Bool
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: FlashkrisTheme.Spacing.md) {
@@ -24,11 +26,15 @@ struct StandardSessionBody: View {
                         Text(card.question)
                             .font(.title3.weight(.medium))
                             .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityFocused($isQuestionFocused)
 
-                        let images = card.allQuestionImageData
-                        if !images.isEmpty {
-                            CardImageCarouselView(images: images, maxHeight: 220, subject: "Question")
-                                .id(card.id)
+                        if !card.questionImages.isEmpty || card.questionImage != nil {
+                            CardImageCarouselView(
+                                imageSources: card.questionImages.isEmpty ? [card.questionImage].compactMap { $0 } : card.questionImages,
+                                maxHeight: 220,
+                                subject: "Question"
+                            )
+                            .id(card.id)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -54,10 +60,13 @@ struct StandardSessionBody: View {
                                 if let table = card.answerTable {
                                     AnswerTableView(table: table)
                                 }
-                                let answerImages = card.allAnswerImageData
-                                if !answerImages.isEmpty {
-                                    CardImageCarouselView(images: answerImages, maxHeight: 220, subject: "Answer")
-                                        .id("\(card.id)-answer")
+                                if !card.answerImages.isEmpty || card.answerImage != nil {
+                                    CardImageCarouselView(
+                                        imageSources: card.answerImages.isEmpty ? [card.answerImage].compactMap { $0 } : card.answerImages,
+                                        maxHeight: 220,
+                                        subject: "Answer"
+                                    )
+                                    .id("\(card.id)-answer")
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,6 +90,7 @@ struct StandardSessionBody: View {
                             .buttonStyle(.borderedProminent)
                             .clipShape(.rect(cornerRadius: FlashkrisTheme.Radius.medium))
                             .disabled(!controller.canRevealCurrentCard)
+                            .keyboardShortcut(.space, modifiers: [])
                         }
                     } else {
                         VStack(spacing: FlashkrisTheme.Spacing.sm) {
@@ -93,6 +103,7 @@ struct StandardSessionBody: View {
                                     ) {
                                         controller.submitManualAnswer(letter)
                                     }
+                                    .keyboardShortcut(KeyEquivalent(Character(letter.rawValue.lowercased())), modifiers: [])
                                 }
                             }
 
@@ -100,10 +111,13 @@ struct StandardSessionBody: View {
                                 if let table = card.answerTable {
                                     AnswerTableView(table: table)
                                 }
-                                let answerImages = card.allAnswerImageData
-                                if !answerImages.isEmpty {
-                                    CardImageCarouselView(images: answerImages, maxHeight: 220, subject: "Answer")
-                                        .id("\(card.id)-answer")
+                                if !card.answerImages.isEmpty || card.answerImage != nil {
+                                    CardImageCarouselView(
+                                        imageSources: card.answerImages.isEmpty ? [card.answerImage].compactMap { $0 } : card.answerImages,
+                                        maxHeight: 220,
+                                        subject: "Answer"
+                                    )
+                                    .id("\(card.id)-answer")
                                 }
                             }
                         }
@@ -134,6 +148,12 @@ struct StandardSessionBody: View {
                 }
             }
             .padding(.vertical, FlashkrisTheme.Spacing.xs)
+        }
+        .accessibilityDefaultFocus($isQuestionFocused, true)
+        .onChange(of: controller.currentCard?.id) { _, newID in
+            if newID != nil {
+                isQuestionFocused = true
+            }
         }
     }
 

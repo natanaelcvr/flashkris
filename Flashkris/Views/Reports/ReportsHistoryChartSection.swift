@@ -58,9 +58,11 @@ struct ReportsHistoryChartSection: View {
                             y: .value("Accuracy", point.accuracyPercent)
                         )
                         .foregroundStyle(FlashkrisTheme.Colors.correct)
-                        .interpolationMethod(.catmullRom)
+                        .interpolationMethod(.monotone)
                         .accessibilityLabel(point.day.formatted(date: .abbreviated, time: .omitted))
-                        .accessibilityValue("\(Int(point.accuracyPercent.rounded())) percent accuracy")
+                        .accessibilityValue(
+                            "\(point.accuracyFraction.formatted(.percent.precision(.fractionLength(0)))) accuracy"
+                        )
 
                         PointMark(
                             x: .value("Day", point.day, unit: .day),
@@ -74,7 +76,7 @@ struct ReportsHistoryChartSection: View {
                         .foregroundStyle(FlashkrisTheme.Colors.streak.opacity(0.7))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
                         .annotation(position: .top, alignment: .trailing) {
-                            Text("70%")
+                            Text(0.70, format: .percent.precision(.fractionLength(0)))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -86,7 +88,7 @@ struct ReportsHistoryChartSection: View {
                         AxisGridLine()
                         AxisValueLabel {
                             if let pct = value.as(Int.self) {
-                                Text("\(pct)%")
+                                Text(Double(pct) / 100.0, format: .percent.precision(.fractionLength(0)))
                                     .font(.caption)
                             }
                         }

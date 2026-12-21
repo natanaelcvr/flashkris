@@ -2,6 +2,8 @@ import SwiftUI
 import FlashkrisCore
 
 struct HomeTodayGoalCard: View {
+    @ScaledMetric(relativeTo: .body) private var ringSize: CGFloat = 88
+
     let todayStats: TodayStats
 
     private var progressFraction: Double {
@@ -17,6 +19,10 @@ struct HomeTodayGoalCard: View {
         todayStats.goalReached ? FlashkrisTheme.Colors.correct : .accentColor
     }
 
+    private var accuracyText: String {
+        "\(todayStats.accuracyFraction.formatted(.percent.precision(.fractionLength(0)))) Accuracy"
+    }
+
     var body: some View {
         HStack(spacing: FlashkrisTheme.Spacing.lg) {
             ZStack {
@@ -24,7 +30,7 @@ struct HomeTodayGoalCard: View {
                     progress: progressFraction,
                     tint: ringColor,
                     lineWidth: FlashkrisTheme.Stroke.heroRing,
-                    size: 88
+                    size: min(ringSize, 120)
                 )
 
                 Text("\(todayStats.answeredCount)/\(todayStats.dailyGoal)")
@@ -56,7 +62,7 @@ struct HomeTodayGoalCard: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: FlashkrisTheme.Spacing.sm) {
                         MetricPillView(
-                            text: "\(Int(todayStats.accuracyPercent.rounded()))% Accuracy",
+                            text: accuracyText,
                             systemImage: "checkmark.circle.fill",
                             tint: FlashkrisTheme.Colors.correct
                         )
@@ -69,7 +75,7 @@ struct HomeTodayGoalCard: View {
 
                     VStack(alignment: .leading, spacing: FlashkrisTheme.Spacing.xs) {
                         MetricPillView(
-                            text: "\(Int(todayStats.accuracyPercent.rounded()))% Accuracy",
+                            text: accuracyText,
                             systemImage: "checkmark.circle.fill",
                             tint: FlashkrisTheme.Colors.correct
                         )

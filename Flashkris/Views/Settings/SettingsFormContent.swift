@@ -4,6 +4,11 @@ import SwiftData
 import FlashkrisCore
 
 struct SettingsFormContent: View {
+    private enum SyncField: Hashable {
+        case serverURL
+        case apiToken
+    }
+
     @Environment(\.modelContext) private var modelContext
     @Environment(SyncCoordinator.self) private var syncCoordinator
     @Environment(VoiceStudyController.self) private var voiceController
@@ -15,7 +20,10 @@ struct SettingsFormContent: View {
     @State private var connectionStatus: String?
     @State private var speechRatePercent: Int = 100
     @State private var selectedVoiceTag: String = ""
-    @FocusState private var isSyncFieldFocused: Bool
+    #if DEBUG
+    @State private var simulateCarPlay: Bool = false
+    #endif
+    @FocusState private var focusedField: SyncField?
 
     private var formattedRatePercent: String {
         if speechRatePercent == 100 {
@@ -81,13 +89,17 @@ struct SettingsFormContent: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                    .focused($isSyncFieldFocused)
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .serverURL)
+                    .onSubmit { focusedField = .apiToken }
 
                 SecureField("API Bearer Token (Keychain)", text: $apiTokenInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .textContentType(.oneTimeCode)
-                    .focused($isSyncFieldFocused)
+                    .submitLabel(.done)
+                    .focused($focusedField, equals: .apiToken)
+                    .onSubmit { saveToken() }
 
                 Button("Save Token to Keychain", action: saveToken)
                     .disabled(apiTokenInput.isEmpty)
@@ -113,13 +125,7 @@ struct SettingsFormContent: View {
 
             #if DEBUG
             Section {
-                Toggle(
-                    "Simulate CarPlay Mode",
-                    isOn: Binding(
-                        get: { voiceController.isDebugSimulateCarPlayEnabled },
-                        set: { voiceController.setDebugSimulateCarPlay($0) }
-                    )
-                )
+                Toggle("Simulate CarPlay Mode", isOn: $simulateCarPlay)
 
                 Button(action: audioTester.toggleMicTest) {
                     HStack {
@@ -149,7 +155,7 @@ struct SettingsFormContent: View {
             } header: {
                 Text("Developer Testing")
             } footer: {
-                Text("Speech recognizer: \(audioTester.recognizerDiagnosticSummary). Say A–F, \"repeat\", \"skip\", \"explain\", or \"pause\".")
+                Text("Speech recognizer: \(audioTester.recognizerDiagnosticSummary). Say A–F, \"repeat\", \"skip\", \"explain\", \"pause\", \"resume\", \"exit\", or \"close\".")
             }
             #endif
         }
@@ -183,12 +189,21 @@ struct SettingsFormContent: View {
         .onChange(of: audioTester.installedQualityVoices) { _, _ in
             syncSelectedVoiceTag()
         }
+        #if DEBUG
+        .onChange(of: simulateCarPlay) { _, enabled in
+            guard voiceController.isDebugSimulateCarPlayEnabled != enabled else { return }
+            voiceController.setDebugSimulateCarPlay(enabled)
+        }
+        #endif
     }
 
     private func syncLocalControlsFromModel() {
         apiTokenInput = KeychainTokenStore.load() ?? ""
         speechRatePercent = SpeechSynthesizerService.ratePercentage(for: settings.speechRate)
         syncSelectedVoiceTag()
+        #if DEBUG
+        simulateCarPlay = voiceController.isDebugSimulateCarPlayEnabled
+        #endif
     }
 
     private func syncSelectedVoiceTag() {
@@ -208,7 +223,7 @@ struct SettingsFormContent: View {
     }
 
     private func saveToken() {
-        isSyncFieldFocused = false
+        focusedField = nil
         do {
             try KeychainTokenStore.save(token: apiTokenInput)
             connectionStatus = "Token saved securely in Keychain."
@@ -218,7 +233,7 @@ struct SettingsFormContent: View {
     }
 
     private func runConnectionTest() {
-        isSyncFieldFocused = false
+        focusedField = nil
         Task { await testConnection() }
     }
 
@@ -242,7 +257,7 @@ struct SettingsFormContent: View {
                 connectionStatus = "TVBox reachable but /healthz failed."
             }
         } catch {
-            connectionStatus = "Connection failed: \(error.localizedDescription)"
+            connectionStatus = SyncCoordinator.userMessage(for: error)
         }
     }
 }

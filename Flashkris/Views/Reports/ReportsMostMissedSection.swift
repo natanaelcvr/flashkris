@@ -45,7 +45,7 @@ struct ReportsMostMissedSection: View {
                     Text(question)
                         .lineLimit(2)
                         .font(.subheadline)
-                    Text("Missed \(item.missCount) of \(item.totalAttempts) attempts (\(Int(item.accuracyPercent.rounded()))%)")
+                    Text("Missed \(item.missCount) of \(item.totalAttempts) attempts (\(item.accuracyFraction.formatted(.percent.precision(.fractionLength(0)))))")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(FlashkrisTheme.Colors.wrong)

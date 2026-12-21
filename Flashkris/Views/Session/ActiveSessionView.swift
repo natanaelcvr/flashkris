@@ -12,6 +12,7 @@ struct ActiveSessionView: View {
                 phase: controller.phase,
                 routeName: controller.routeDisplayName,
                 isCarPlay: controller.isCarPlayConnected,
+                isListeningWhilePaused: controller.isListeningWhilePaused,
                 micInputLevel: controller.micInputLevel,
                 answeredToday: controller.totalAnsweredToday,
                 dailyGoal: controller.dailyGoalTarget,

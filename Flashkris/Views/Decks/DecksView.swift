@@ -16,6 +16,7 @@ struct DecksView: View {
     @Query private var settingsList: [UserSettingsModel]
 
     @State private var showFileImporter = false
+    @State private var isImporting = false
     @State private var importMessage: String?
     @State private var presetSheetMode: PresetEditorSheetMode?
 
@@ -45,8 +46,15 @@ struct DecksView: View {
                     Button {
                         showFileImporter = true
                     } label: {
-                        Label("Import Deck from Files", systemImage: "doc.badge.plus")
+                        HStack {
+                            Label("Import Deck from Files", systemImage: "doc.badge.plus")
+                            if isImporting {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
                     }
+                    .disabled(isImporting)
 
                     if let status = importMessage ?? syncCoordinator.lastStatusMessage {
                         Text(status)
@@ -97,6 +105,7 @@ struct DecksView: View {
                         )
                     } else {
                         ForEach(groups) { group in
+                            let labels = group.categoryPrefixes.map { $0.joined(separator: " › ") }
                             Button {
                                 presetSheetMode = .edit(group)
                             } label: {
@@ -105,7 +114,7 @@ struct DecksView: View {
                                         Text(group.name)
                                             .font(.headline)
                                             .foregroundStyle(.primary)
-                                        Text(group.categoryPrefixes.map { $0.joined(separator: " › ") }.joined(separator: ", "))
+                                        Text(labels, format: .list(type: .and))
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -230,16 +239,27 @@ struct DecksView: View {
             importMessage = "Import failed: \(error.localizedDescription)"
         case .success(let urls):
             guard let url = urls.first else { return }
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                let payload = try JSONDecoder().decode(DeckPayload.self, from: data)
-                try DeckImporter.upsertDeck(payload, into: modelContext)
-                importMessage = "Imported '\(payload.name)' (\(payload.cards.count) cards)."
-            } catch {
-                importMessage = "Invalid deck.json: \(error.localizedDescription)"
+            isImporting = true
+            importMessage = "Importing deck…"
+            Task {
+                defer { isImporting = false }
+                do {
+                    let payload = try await Task.detached(priority: .userInitiated) {
+                        try Self.readAndDecodeDeck(at: url)
+                    }.value
+                    try DeckImporter.upsertDeck(payload, into: modelContext)
+                    importMessage = "Imported '\(payload.name)' (\(payload.cards.count) cards)."
+                } catch {
+                    importMessage = "Invalid deck.json: \(error.localizedDescription)"
+                }
             }
         }
+    }
+
+    nonisolated private static func readAndDecodeDeck(at url: URL) throws -> DeckPayload {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        return try JSONDecoder().decode(DeckPayload.self, from: data)
     }
 }

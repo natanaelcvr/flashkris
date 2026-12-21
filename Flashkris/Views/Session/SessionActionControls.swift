@@ -35,7 +35,8 @@ struct SessionActionControls: View {
                 }
                 .buttonStyle(.bordered)
                 .clipShape(.rect(cornerRadius: FlashkrisTheme.Radius.medium))
-                .disabled(!controller.canAnswerCurrentCard && !controller.canGradeOpenCard)
+                .disabled(!controller.canRepeatCurrentCard)
+                .keyboardShortcut("r", modifiers: [])
 
                 Button(action: controller.skipCurrentCard) {
                     Label("Skip", systemImage: "forward.fill")
@@ -103,6 +104,7 @@ struct SessionActionControls: View {
                     .buttonStyle(.borderedProminent)
                     .clipShape(.rect(cornerRadius: FlashkrisTheme.Radius.medium))
                     .disabled(!controller.canAdvanceToNextCard)
+                    .keyboardShortcut(.return, modifiers: [])
                 }
             }
         }

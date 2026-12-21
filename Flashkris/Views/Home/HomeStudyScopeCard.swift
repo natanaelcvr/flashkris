@@ -1,13 +1,6 @@
 import SwiftUI
 import FlashkrisCore
 
-struct HomeScopeChipOption: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let count: Int
-    let scope: StudyScope
-}
-
 struct HomeStudyScopeCard: View {
     @Binding var selectedScope: StudyScope
     let quickOptions: [HomeScopeChipOption]
@@ -59,12 +52,13 @@ struct HomeStudyScopeCard: View {
                                                 lineWidth: FlashkrisTheme.Stroke.hairline
                                             )
                                     )
+                                    .frame(minHeight: 44)
+                                    .contentShape(.capsule)
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
-                    .padding(.vertical, FlashkrisTheme.Spacing.xs)
                 }
                 .scrollIndicators(.hidden)
             }

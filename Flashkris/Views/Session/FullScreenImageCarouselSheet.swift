@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct FullScreenImageCarouselSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -21,6 +20,7 @@ struct FullScreenImageCarouselSheet: View {
                 TabView(selection: $selectedIndex) {
                     ForEach(images.enumerated(), id: \.offset) { index, img in
                         ZoomableImageFrame(image: img)
+                            .accessibilityIgnoresInvertColors(true)
                             .tag(index)
                             .accessibilityLabel("\(subject) reference image \(index + 1) of \(images.count)")
                             .accessibilityHint("Pinch or double-tap to zoom")

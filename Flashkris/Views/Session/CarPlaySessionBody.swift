@@ -6,6 +6,8 @@ import FlashkrisCore
 struct CarPlaySessionBody: View {
     let controller: VoiceStudyController
 
+    @AccessibilityFocusState private var isCategoryFocused: Bool
+
     private let columns = [
         GridItem(.flexible(), spacing: FlashkrisTheme.Spacing.md),
         GridItem(.flexible(), spacing: FlashkrisTheme.Spacing.md),
@@ -24,13 +26,16 @@ struct CarPlaySessionBody: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .accessibilityFocused($isCategoryFocused)
 
-                if !controller.hasRevealedAnswerForCurrentCard {
-                    let images = card.allQuestionImageData
-                    if !images.isEmpty {
-                        CardImageCarouselView(images: images, maxHeight: 190, subject: "Question")
-                            .id(card.id)
-                    }
+                if !controller.hasRevealedAnswerForCurrentCard,
+                   (!card.questionImages.isEmpty || card.questionImage != nil) {
+                    CardImageCarouselView(
+                        imageSources: card.questionImages.isEmpty ? [card.questionImage].compactMap { $0 } : card.questionImages,
+                        maxHeight: 190,
+                        subject: "Question"
+                    )
+                    .id(card.id)
                 }
             }
 
@@ -76,6 +81,7 @@ struct CarPlaySessionBody: View {
                     .buttonStyle(.borderedProminent)
                     .clipShape(.rect(cornerRadius: FlashkrisTheme.Radius.large))
                     .disabled(!controller.canRevealCurrentCard)
+                    .keyboardShortcut(.space, modifiers: [])
                 }
             } else if controller.currentCard != nil {
                 LazyVGrid(columns: columns, spacing: FlashkrisTheme.Spacing.md) {
@@ -111,6 +117,7 @@ struct CarPlaySessionBody: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!controller.canAnswerCurrentCard)
+                        .keyboardShortcut(KeyEquivalent(Character(letter.rawValue.lowercased())), modifiers: [])
                         .accessibilityInputLabels([letter.rawValue, "Option \(letter.rawValue)"])
                         .accessibilityValue(padAccessibilityValue(for: visualState))
                         .accessibilityAddTraits(visualState != .neutral ? .isSelected : [])
@@ -119,6 +126,12 @@ struct CarPlaySessionBody: View {
             }
 
             Spacer(minLength: FlashkrisTheme.Spacing.sm)
+        }
+        .accessibilityDefaultFocus($isCategoryFocused, true)
+        .onChange(of: controller.currentCard?.id) { _, newID in
+            if newID != nil {
+                isCategoryFocused = true
+            }
         }
     }
 

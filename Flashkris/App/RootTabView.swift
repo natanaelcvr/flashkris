@@ -38,6 +38,7 @@ struct RootTabView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
+            controller.refreshAudioRoute()
             Task {
                 await syncCoordinator.sync(modelContext: modelContext, silent: true)
             }
@@ -97,8 +98,7 @@ struct RootTabView: View {
         if pathArg.hasPrefix("/") {
             fileURL = URL(fileURLWithPath: pathArg)
         } else {
-            let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            fileURL = (docsDir ?? URL(fileURLWithPath: ".")).appendingPathComponent(pathArg)
+            fileURL = URL.documentsDirectory.appending(path: pathArg)
         }
 
         guard let data = try? Data(contentsOf: fileURL),
