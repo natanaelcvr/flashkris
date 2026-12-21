@@ -69,4 +69,26 @@ final class StatsCalculatorTests: XCTestCase {
         XCTAssertEqual(today.currentStreakDays, 2)
         XCTAssertTrue(today.goalReached)
     }
+
+    func testNewCardsIntroducedTodayExcludesPreviouslyReviewedCardsAndDeduplicates() {
+        let calc = StatsCalculator(calendar: calendar)
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 15))!
+        let earlierToday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 9))!
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
+
+        let logs = [
+            // c1 reviewed yesterday and today -> NOT new today
+            makeLog(id: "1", cardId: "c1", category: ["Med"], date: yesterday, correct: true),
+            makeLog(id: "2", cardId: "c1", category: ["Med"], date: now, correct: true),
+            // c2 reviewed twice today -> counts as 1 new card today
+            makeLog(id: "3", cardId: "c2", category: ["Med"], date: earlierToday, correct: false),
+            makeLog(id: "4", cardId: "c2", category: ["Med"], date: now, correct: true),
+            // c3 first reviewed today -> counts as 1 new card today
+            makeLog(id: "5", cardId: "c3", category: ["Med"], date: now, correct: true),
+        ]
+
+        XCTAssertEqual(calc.newCardsIntroducedTodayCount(reviews: logs, now: now), 2)
+        XCTAssertEqual(calc.remainingNewCardsLimit(reviews: logs, dailyLimit: 5, now: now), 3)
+        XCTAssertEqual(calc.remainingNewCardsLimit(reviews: logs, dailyLimit: 1, now: now), 0)
+    }
 }

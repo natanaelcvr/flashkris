@@ -194,6 +194,36 @@ public struct StatsCalculator: Sendable {
             .map { $0 }
     }
 
+    /// Counts unique cards whose very first recorded review occurred today.
+    public func newCardsIntroducedTodayCount(
+        reviews: [ReviewLogDTO],
+        now: Date = Date()
+    ) -> Int {
+        let todayStart = calendar.startOfDay(for: now)
+        var earliestByCard: [String: Date] = [:]
+        for log in reviews {
+            guard let date = ISO8601.parse(log.reviewedAt) else { continue }
+            if let existing = earliestByCard[log.cardId] {
+                if date < existing {
+                    earliestByCard[log.cardId] = date
+                }
+            } else {
+                earliestByCard[log.cardId] = date
+            }
+        }
+        return earliestByCard.values.filter { calendar.startOfDay(for: $0) == todayStart }.count
+    }
+
+    /// Returns how many new cards can still be introduced today without exceeding `dailyLimit`.
+    public func remainingNewCardsLimit(
+        reviews: [ReviewLogDTO],
+        dailyLimit: Int,
+        now: Date = Date()
+    ) -> Int {
+        let introduced = newCardsIntroducedTodayCount(reviews: reviews, now: now)
+        return max(0, dailyLimit - introduced)
+    }
+
     private func computeStreak(countsByDay: [Date: Int], dailyGoal: Int, todayStart: Date) -> Int {
         guard dailyGoal > 0 else { return 0 }
         var streak = 0

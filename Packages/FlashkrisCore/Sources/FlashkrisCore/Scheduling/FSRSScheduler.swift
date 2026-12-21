@@ -33,15 +33,15 @@ public struct FSRSScheduler: Sendable {
         return FSRSUpdateResult(updatedState: nextState, rating: rating.rawValue)
     }
 
-    public static func toFSRSCard(state: CardStateDTO?, now: Date) -> FSRS.Card {
+    public static func toFSRSCard(state: CardStateDTO?, now: Date) -> Card {
         guard let state else {
             return FSRSDefaults().createEmptyCard(now: now)
         }
         let due = ISO8601.parse(state.due) ?? now
         let lastReview = state.lastReview.flatMap(ISO8601.parse)
-        let fsrsState = FSRS.CardState(rawValue: state.state) ?? .new
+        let fsrsState = CardState(rawValue: state.state) ?? .new
 
-        return FSRS.Card(
+        return Card(
             due: due,
             stability: state.stability,
             difficulty: state.difficulty,
@@ -55,7 +55,7 @@ public struct FSRSScheduler: Sendable {
         )
     }
 
-    public static func toDTO(cardId: String, card: FSRS.Card, updatedAt: Date) -> CardStateDTO {
+    public static func toDTO(cardId: String, card: Card, updatedAt: Date) -> CardStateDTO {
         CardStateDTO(
             cardId: cardId,
             due: ISO8601.format(card.due),
