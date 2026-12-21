@@ -33,6 +33,8 @@ final class VoiceCommandParserTests: XCTestCase {
         XCTAssertEqual(parser.parse(transcript: "stop and save"), .stop)
         XCTAssertEqual(parser.parse(transcript: "quit"), .stop)
         XCTAssertEqual(parser.parse(transcript: "end session"), .stop)
+        XCTAssertEqual(parser.parse(transcript: "exit"), .stop)
+        XCTAssertEqual(parser.parse(transcript: "close"), .stop)
         XCTAssertEqual(parser.parse(transcript: "explain please"), .explain)
         XCTAssertEqual(parser.parse(transcript: "next"), .next)
         XCTAssertEqual(parser.parse(transcript: "next question"), .next)
@@ -55,6 +57,29 @@ final class VoiceCommandParserTests: XCTestCase {
         XCTAssertEqual(parser.parse(transcript: "repeat", mode: .openGrading), .repeatCard)
 
         XCTAssertEqual(parser.parse(transcript: "explain", mode: .postAnswer), .explain)
+        XCTAssertEqual(parser.parse(transcript: "repeat", mode: .postAnswer), .repeatCard)
         XCTAssertEqual(parser.parse(transcript: "next", mode: .postAnswer), .next)
+        XCTAssertEqual(parser.parse(transcript: "exit", mode: .postAnswer), .stop)
+        XCTAssertEqual(parser.parse(transcript: "close", mode: .postAnswer), .stop)
+    }
+
+    func testPausedModeOnlyAcceptsResumeOrStopCommands() {
+        XCTAssertEqual(parser.parse(transcript: "resume", mode: .paused), .resume)
+        XCTAssertEqual(parser.parse(transcript: "continue", mode: .paused), .resume)
+        XCTAssertEqual(parser.parse(transcript: "unpause", mode: .paused), .resume)
+        XCTAssertEqual(parser.parse(transcript: "start", mode: .paused), .resume)
+
+        XCTAssertEqual(parser.parse(transcript: "exit", mode: .paused), .stop)
+        XCTAssertEqual(parser.parse(transcript: "close", mode: .paused), .stop)
+        XCTAssertEqual(parser.parse(transcript: "stop", mode: .paused), .stop)
+        XCTAssertEqual(parser.parse(transcript: "quit", mode: .paused), .stop)
+        XCTAssertEqual(parser.parse(transcript: "end", mode: .paused), .stop)
+
+        XCTAssertNil(parser.parse(transcript: "A", mode: .paused))
+        XCTAssertNil(parser.parse(transcript: "repeat", mode: .paused))
+        XCTAssertNil(parser.parse(transcript: "skip", mode: .paused))
+        XCTAssertNil(parser.parse(transcript: "explain", mode: .paused))
+        XCTAssertNil(parser.parse(transcript: "pause", mode: .paused))
+        XCTAssertNil(parser.parse(transcript: "I don't know", mode: .paused))
     }
 }

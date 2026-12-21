@@ -1,32 +1,5 @@
 import Foundation
 
-public enum StudyScope: Equatable, Hashable, Sendable {
-    case all
-    case categoryPrefix([String])
-    case customGroup(name: String, prefixes: [[String]])
-    case cardIDs(Set<String>)
-
-    public func matches(card: CardDTO) -> Bool {
-        switch self {
-        case .all:
-            return true
-        case .categoryPrefix(let prefix):
-            return Self.path(card.categoryPath, hasPrefix: prefix)
-        case .customGroup(_, let prefixes):
-            return prefixes.contains { Self.path(card.categoryPath, hasPrefix: $0) }
-        case .cardIDs(let ids):
-            return ids.contains(card.id)
-        }
-    }
-
-    public static func path(_ path: [String], hasPrefix prefix: [String]) -> Bool {
-        guard !prefix.isEmpty, path.count >= prefix.count else { return false }
-        return zip(path, prefix).allSatisfy { lhs, rhs in
-            lhs.caseInsensitiveCompare(rhs) == .orderedSame
-        }
-    }
-}
-
 public struct StudyQueueBuilder: Sendable {
     public init() {}
 
@@ -36,7 +9,7 @@ public struct StudyQueueBuilder: Sendable {
         statesByCardID: [String: CardStateDTO],
         scope: StudyScope,
         remainingNewLimit: Int,
-        now: Date = Date()
+        now: Date = .now
     ) -> [CardDTO] {
         var rng = SystemRandomNumberGenerator()
         return buildQueue(
@@ -54,7 +27,7 @@ public struct StudyQueueBuilder: Sendable {
         statesByCardID: [String: CardStateDTO],
         scope: StudyScope,
         remainingNewLimit: Int,
-        now: Date = Date(),
+        now: Date = .now,
         using rng: inout R
     ) -> [CardDTO] {
         let scoped = cards.filter { scope.matches(card: $0) }

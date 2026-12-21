@@ -1,25 +1,5 @@
 import Foundation
 
-public enum VoiceCommand: Equatable, Sendable {
-    case answer(ChoiceLetter)
-    case reveal
-    case markCorrect
-    case markWrong
-    case repeatCard
-    case skip
-    case pause
-    case stop
-    case explain
-    case next
-}
-
-public enum VoiceListenMode: Equatable, Sendable {
-    case mcq(allowedLetters: Set<ChoiceLetter>)
-    case openPreReveal
-    case openGrading
-    case postAnswer
-}
-
 /// Parses spoken English transcripts from SFSpeechRecognizer into letters (A-F), open-card commands, or study controls.
 /// Designed to handle common speech-to-text homophones in noisy car cabins (e.g., "bee" -> B, "see" -> C).
 public struct VoiceCommandParser: Sendable {
@@ -29,7 +9,7 @@ public struct VoiceCommandParser: Sendable {
         "Letter A", "Letter B", "Letter C", "Letter D", "Letter E", "Letter F",
         "Reveal", "Answer", "Show answer",
         "Got it", "Correct", "Missed", "Wrong",
-        "Repeat", "Skip", "I don't know", "Pause", "Stop", "Explain", "Next"
+        "Repeat", "Skip", "I don't know", "Pause", "Resume", "Stop", "Exit", "Close", "Explain", "Next",
     ]
 
     public init() {}
@@ -44,7 +24,7 @@ public struct VoiceCommandParser: Sendable {
     public func parse(transcript: String, mode: VoiceListenMode) -> VoiceCommand? {
         let cleaned = transcript
             .lowercased()
-            .replacingOccurrences(of: "’", with: "'")
+            .replacing("’", with: "'")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !cleaned.isEmpty else { return nil }
@@ -54,6 +34,21 @@ public struct VoiceCommandParser: Sendable {
             .filter { !$0.isEmpty }
 
         guard !tokens.isEmpty else { return nil }
+
+        // While paused, only listen for resume or save-and-exit commands to avoid false triggers.
+        if mode == .paused {
+            for token in tokens.reversed() {
+                switch token {
+                case "stop", "quit", "end", "exit", "close":
+                    return .stop
+                case "resume", "continue", "unpause", "start":
+                    return .resume
+                default:
+                    continue
+                }
+            }
+            return nil
+        }
 
         // Check multi-word phrases first.
         let hasDontKnow = cleaned.contains("i don't know")
@@ -66,7 +61,7 @@ public struct VoiceCommandParser: Sendable {
                 return .skip
             case .openGrading:
                 return .markWrong
-            case .postAnswer:
+            case .postAnswer, .paused:
                 break
             }
         }
@@ -80,14 +75,12 @@ public struct VoiceCommandParser: Sendable {
         // Global session control commands (latest token wins so self-correction works).
         for token in tokens.reversed() {
             switch token {
-            case "stop", "quit", "end":
+            case "stop", "quit", "end", "exit", "close":
                 return .stop
             case "pause":
                 return .pause
             case "repeat", "again":
-                if mode != .postAnswer {
-                    return .repeatCard
-                }
+                return .repeatCard
             case "explain", "explanation", "why":
                 if mode != .openPreReveal {
                     return .explain
@@ -160,25 +153,21 @@ public struct VoiceCommandParser: Sendable {
                 }
             }
             return nil
+
+        case .paused:
+            return nil
         }
     }
 
     private func mapTokenToLetter(_ token: String) -> ChoiceLetter? {
         switch token {
-        case "a", "ay", "eh", "hey", "alpha":
-            return .a
-        case "b", "be", "bee", "bravo":
-            return .b
-        case "c", "ce", "see", "sea", "charlie":
-            return .c
-        case "d", "de", "dee", "delta":
-            return .d
-        case "e", "ee", "echo":
-            return .e
-        case "f", "ef", "eff", "foxtrot":
-            return .f
-        default:
-            return nil
+        case "a", "ay", "eh", "hey", "alpha": .a
+        case "b", "be", "bee", "bravo": .b
+        case "c", "ce", "see", "sea", "charlie": .c
+        case "d", "de", "dee", "delta": .d
+        case "e", "ee", "echo": .e
+        case "f", "ef", "eff", "foxtrot": .f
+        default: nil
         }
     }
 }

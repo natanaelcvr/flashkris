@@ -1,21 +1,5 @@
 import Foundation
 
-public enum SyncClientError: Error, LocalizedError, Sendable {
-    case invalidURL(String)
-    case unauthorized
-    case httpStatus(Int, String)
-    case missingPayload
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidURL(let url): return "Invalid server URL: \(url)"
-        case .unauthorized: return "Unauthorized: verify your TVBox API token."
-        case .httpStatus(let code, let message): return "Server returned HTTP \(code): \(message)"
-        case .missingPayload: return "Server returned an empty payload."
-        }
-    }
-}
-
 public struct SyncClient: Sendable {
     private let baseURL: URL
     private let apiToken: String
@@ -33,7 +17,7 @@ public struct SyncClient: Sendable {
     }
 
     public func healthCheck() async throws -> Bool {
-        let url = baseURL.appendingPathComponent("healthz")
+        let url = baseURL.appending(component: "healthz")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 5
@@ -43,11 +27,11 @@ public struct SyncClient: Sendable {
     }
 
     public func listDecks() async throws -> [DeckSummaryDTO] {
-        try await send(path: "/v1/decks", method: "GET")
+        try await send(pathSegments: ["v1", "decks"], method: "GET")
     }
 
     public func fetchDeck(id: String) async throws -> DeckPayload {
-        try await send(path: "/v1/decks/\(id)", method: "GET")
+        try await send(pathSegments: ["v1", "decks", id], method: "GET")
     }
 
     public func pushReviews(
@@ -55,7 +39,7 @@ public struct SyncClient: Sendable {
         cardStates: [CardStateDTO]
     ) async throws -> SyncReviewsResponseDTO {
         let body = SyncReviewsRequestDTO(reviews: reviews, cardStates: cardStates)
-        return try await send(path: "/v1/sync/reviews", method: "POST", body: body)
+        return try await send(pathSegments: ["v1", "sync", "reviews"], method: "POST", body: body)
     }
 
     public func pullState(since: String? = nil) async throws -> SyncStateResponseDTO {
@@ -63,50 +47,52 @@ public struct SyncClient: Sendable {
         if let since, !since.isEmpty {
             queryItems.append(URLQueryItem(name: "since", value: since))
         }
-        return try await send(path: "/v1/sync/state", method: "GET", queryItems: queryItems)
+        return try await send(pathSegments: ["v1", "sync", "state"], method: "GET", queryItems: queryItems)
     }
 
     public func upsertGroup(_ group: CategoryGroupDTO) async throws -> CategoryGroupDTO {
-        try await send(path: "/v1/groups/\(group.id)", method: "PUT", body: group)
+        try await send(pathSegments: ["v1", "groups", group.id], method: "PUT", body: group)
     }
 
     public func upsertSettings(_ settings: UserSettingsDTO) async throws -> UserSettingsDTO {
-        try await send(path: "/v1/sync/settings", method: "PUT", body: settings)
+        try await send(pathSegments: ["v1", "sync", "settings"], method: "PUT", body: settings)
     }
 
     private func send<Response: Codable & Sendable>(
-        path: String,
+        pathSegments: [String],
         method: String,
         queryItems: [URLQueryItem] = []
     ) async throws -> Response {
-        try await performRequest(path: path, method: method, queryItems: queryItems, bodyData: nil)
+        try await performRequest(pathSegments: pathSegments, method: method, queryItems: queryItems, bodyData: nil)
     }
 
     private func send<Body: Encodable, Response: Codable & Sendable>(
-        path: String,
+        pathSegments: [String],
         method: String,
         queryItems: [URLQueryItem] = [],
         body: Body
     ) async throws -> Response {
         let data = try JSONEncoder().encode(body)
-        return try await performRequest(path: path, method: method, queryItems: queryItems, bodyData: data)
+        return try await performRequest(pathSegments: pathSegments, method: method, queryItems: queryItems, bodyData: data)
     }
 
     private func performRequest<Response: Codable & Sendable>(
-        path: String,
+        pathSegments: [String],
         method: String,
         queryItems: [URLQueryItem],
         bodyData: Data?
     ) async throws -> Response {
-        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
-            throw SyncClientError.invalidURL(baseURL.absoluteString)
+        let endpointURL = pathSegments.reduce(baseURL) { url, segment in
+            url.appending(component: segment)
         }
-        components.path = path
+        guard var components = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false) else {
+            throw SyncClientError.invalidURL(endpointURL.absoluteString)
+        }
         if !queryItems.isEmpty {
             components.queryItems = queryItems
         }
         guard let url = components.url else {
-            throw SyncClientError.invalidURL(path)
+            throw SyncClientError.invalidURL(endpointURL.absoluteString)
         }
 
         var request = URLRequest(url: url)

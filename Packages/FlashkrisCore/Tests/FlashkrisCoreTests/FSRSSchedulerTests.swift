@@ -54,4 +54,11 @@ final class FSRSSchedulerTests: XCTestCase {
         XCTAssertNotNil(withFractional)
         XCTAssertNotNil(withoutFractional)
     }
+
+    func testISO8601IsNewerOrEqualComparesChronologicallyAcrossFormats() {
+        // Lexicographically "Z" > ".", which previously caused older server timestamps to win LWW.
+        XCTAssertFalse(ISO8601.isNewerOrEqual("2026-12-21T20:00:00Z", than: "2026-12-21T20:00:00.850Z"))
+        XCTAssertTrue(ISO8601.isNewerOrEqual("2026-12-21T20:00:00.850Z", than: "2026-12-21T20:00:00Z"))
+        XCTAssertTrue(ISO8601.isNewerOrEqual("2026-12-21T20:00:00.000Z", than: "2026-12-21T20:00:00Z"))
+    }
 }

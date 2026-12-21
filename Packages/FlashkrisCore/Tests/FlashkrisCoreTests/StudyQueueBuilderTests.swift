@@ -78,4 +78,20 @@ final class StudyQueueBuilderTests: XCTestCase {
         XCTAssertNotNil(idx)
         XCTAssertTrue((3...5).contains(idx!))
     }
+
+    func testUncategorizedScopeMatchesOnlyEmptyCategoryPath() {
+        let cards = [
+            makeCard(id: "uncat", path: []),
+            makeCard(id: "cat", path: ["Internal Medicine"]),
+        ]
+        var rng = SeededRNG(seed: 1)
+        let queue = builder.buildQueue(
+            cards: cards,
+            statesByCardID: [:],
+            scope: .uncategorized,
+            remainingNewLimit: 10,
+            using: &rng
+        )
+        XCTAssertEqual(queue.map(\.id), ["uncat"])
+    }
 }

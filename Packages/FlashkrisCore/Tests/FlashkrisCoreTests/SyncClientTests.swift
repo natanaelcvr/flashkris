@@ -194,4 +194,29 @@ final class SyncClientTests: XCTestCase {
         ))
         XCTAssertEqual(savedSettings.dailyNewCardsLimit, 25)
     }
+
+    func testBaseURLWithSubpathPreservesPrefixAcrossEndpoints() async throws {
+        var seenPaths: [String] = []
+        MockURLProtocol.requestHandler = { request in
+            let path = request.url?.path ?? ""
+            seenPaths.append(path)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            if path == "/flashkris/healthz" {
+                return (response, Data(#"{"status":"ok"}"#.utf8))
+            }
+            return (response, Data(#"{"success":true,"data":[]}"#.utf8))
+        }
+
+        let client = try SyncClient(
+            baseURLString: "https://tvbox.tailnet.ts.net/flashkris/",
+            apiToken: "tok",
+            session: session
+        )
+        let ok = try await client.healthCheck()
+        let decks = try await client.listDecks()
+
+        XCTAssertTrue(ok)
+        XCTAssertTrue(decks.isEmpty)
+        XCTAssertEqual(seenPaths, ["/flashkris/healthz", "/flashkris/v1/decks"])
+    }
 }

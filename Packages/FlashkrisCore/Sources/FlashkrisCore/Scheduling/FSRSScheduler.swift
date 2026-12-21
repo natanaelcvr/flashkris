@@ -1,16 +1,6 @@
 import Foundation
 import FSRS
 
-public struct FSRSUpdateResult: Sendable, Equatable {
-    public let updatedState: CardStateDTO
-    public let rating: Int
-
-    public init(updatedState: CardStateDTO, rating: Int) {
-        self.updatedState = updatedState
-        self.rating = rating
-    }
-}
-
 /// Thin immutable wrapper around swift-fsrs (FSRS-6).
 /// Maps correct answers to `.good` (3) and wrong/skipped answers to `.again` (1).
 public struct FSRSScheduler: Sendable {
@@ -24,7 +14,7 @@ public struct FSRSScheduler: Sendable {
         cardId: String,
         currentState: CardStateDTO?,
         isCorrect: Bool,
-        now: Date = Date()
+        now: Date = .now
     ) throws -> FSRSUpdateResult {
         let rating: Rating = isCorrect ? .good : .again
         let fsrsCard = Self.toFSRSCard(state: currentState, now: now)
@@ -70,24 +60,5 @@ public struct FSRSScheduler: Sendable {
             lastReview: card.lastReview.map(ISO8601.format),
             updatedAt: ISO8601.format(updatedAt)
         )
-    }
-}
-
-public enum ISO8601 {
-    public static func format(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
-    }
-
-    public static func parse(_ string: String) -> Date? {
-        let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFrac.date(from: string) {
-            return date
-        }
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        return standard.date(from: string)
     }
 }

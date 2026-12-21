@@ -1,86 +1,5 @@
 import Foundation
 
-public struct TodayStats: Sendable, Equatable {
-    public let answeredCount: Int
-    public let correctCount: Int
-    public let dailyGoal: Int
-    public let currentStreakDays: Int
-
-    public var accuracyPercent: Double {
-        guard answeredCount > 0 else { return 0 }
-        return (Double(correctCount) / Double(answeredCount)) * 100.0
-    }
-
-    public var goalReached: Bool {
-        answeredCount >= dailyGoal
-    }
-
-    public init(answeredCount: Int, correctCount: Int, dailyGoal: Int, currentStreakDays: Int) {
-        self.answeredCount = answeredCount
-        self.correctCount = correctCount
-        self.dailyGoal = dailyGoal
-        self.currentStreakDays = currentStreakDays
-    }
-}
-
-public struct DailyHistoryPoint: Sendable, Equatable, Identifiable {
-    public var id: Date { day }
-    public let day: Date
-    public let answeredCount: Int
-    public let correctCount: Int
-
-    public var accuracyPercent: Double {
-        guard answeredCount > 0 else { return 0 }
-        return (Double(correctCount) / Double(answeredCount)) * 100.0
-    }
-
-    public init(day: Date, answeredCount: Int, correctCount: Int) {
-        self.day = day
-        self.answeredCount = answeredCount
-        self.correctCount = correctCount
-    }
-}
-
-public struct CategoryAccuracyStat: Sendable, Equatable, Identifiable {
-    public var id: String { categoryLabel }
-    public let categoryPath: [String]
-    public let categoryLabel: String
-    public let answeredCount: Int
-    public let correctCount: Int
-
-    public var accuracyPercent: Double {
-        guard answeredCount > 0 else { return 0 }
-        return (Double(correctCount) / Double(answeredCount)) * 100.0
-    }
-
-    public init(categoryPath: [String], answeredCount: Int, correctCount: Int) {
-        self.categoryPath = categoryPath
-        self.categoryLabel = categoryPath.joined(separator: " › ")
-        self.answeredCount = answeredCount
-        self.correctCount = correctCount
-    }
-}
-
-public struct MissedCardStat: Sendable, Equatable, Identifiable {
-    public var id: String { cardId }
-    public let cardId: String
-    public let missCount: Int
-    public let totalAttempts: Int
-    public let lastReviewedAt: Date?
-
-    public var accuracyPercent: Double {
-        guard totalAttempts > 0 else { return 0 }
-        return (Double(totalAttempts - missCount) / Double(totalAttempts)) * 100.0
-    }
-
-    public init(cardId: String, missCount: Int, totalAttempts: Int, lastReviewedAt: Date?) {
-        self.cardId = cardId
-        self.missCount = missCount
-        self.totalAttempts = totalAttempts
-        self.lastReviewedAt = lastReviewedAt
-    }
-}
-
 public struct StatsCalculator: Sendable {
     private let calendar: Calendar
 
@@ -91,7 +10,7 @@ public struct StatsCalculator: Sendable {
     public func todayStats(
         reviews: [ReviewLogDTO],
         dailyGoal: Int,
-        now: Date = Date()
+        now: Date = .now
     ) -> TodayStats {
         let todayStart = calendar.startOfDay(for: now)
         let parsed: [(Date, ReviewLogDTO)] = reviews.compactMap { log in
@@ -101,7 +20,7 @@ public struct StatsCalculator: Sendable {
 
         let todayLogs = parsed.filter { calendar.startOfDay(for: $0.0) == todayStart }
         let answered = todayLogs.count
-        let correct = todayLogs.filter { $0.1.isCorrect }.count
+        let correct = todayLogs.count { $0.1.isCorrect }
 
         let countsByDay = Dictionary(grouping: parsed) { calendar.startOfDay(for: $0.0) }
             .mapValues(\.count)
@@ -118,7 +37,7 @@ public struct StatsCalculator: Sendable {
     public func history(
         reviews: [ReviewLogDTO],
         days: Int = 30,
-        now: Date = Date()
+        now: Date = .now
     ) -> [DailyHistoryPoint] {
         let clampedDays = max(1, days)
         let todayStart = calendar.startOfDay(for: now)
@@ -197,7 +116,7 @@ public struct StatsCalculator: Sendable {
     /// Counts unique cards whose very first recorded review occurred today.
     public func newCardsIntroducedTodayCount(
         reviews: [ReviewLogDTO],
-        now: Date = Date()
+        now: Date = .now
     ) -> Int {
         let todayStart = calendar.startOfDay(for: now)
         var earliestByCard: [String: Date] = [:]
@@ -211,14 +130,14 @@ public struct StatsCalculator: Sendable {
                 earliestByCard[log.cardId] = date
             }
         }
-        return earliestByCard.values.filter { calendar.startOfDay(for: $0) == todayStart }.count
+        return earliestByCard.values.count { calendar.startOfDay(for: $0) == todayStart }
     }
 
     /// Returns how many new cards can still be introduced today without exceeding `dailyLimit`.
     public func remainingNewCardsLimit(
         reviews: [ReviewLogDTO],
         dailyLimit: Int,
-        now: Date = Date()
+        now: Date = .now
     ) -> Int {
         let introduced = newCardsIntroducedTodayCount(reviews: reviews, now: now)
         return max(0, dailyLimit - introduced)
