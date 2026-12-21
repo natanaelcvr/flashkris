@@ -22,7 +22,6 @@ struct HomeStartSessionDock: View {
         }
         .padding(.horizontal, FlashkrisTheme.Spacing.lg)
         .padding(.top, FlashkrisTheme.Spacing.sm)
-        .padding(.bottom, FlashkrisTheme.Spacing.md)
-        .background(.ultraThinMaterial)
+        .padding(.bottom, FlashkrisTheme.Spacing.sm)
     }
 }

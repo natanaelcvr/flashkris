@@ -82,19 +82,6 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Flashkris")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Label(
-                        controller.isCarPlayConnected ? "CarPlay Ready" : controller.routeDisplayName,
-                        systemImage: controller.isCarPlayConnected ? "car.fill" : "speaker.wave.2.fill"
-                    )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(controller.isCarPlayConnected ? Color.accentColor : .secondary)
-                    .padding(.horizontal, FlashkrisTheme.Spacing.md)
-                    .padding(.vertical, FlashkrisTheme.Spacing.xs)
-                    .background(Color(.tertiarySystemFill), in: Capsule())
-                }
-            }
             .safeAreaInset(edge: .bottom) {
                 HomeStartSessionDock(
                     isCarPlayConnected: controller.isCarPlayConnected,

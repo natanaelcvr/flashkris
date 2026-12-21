@@ -7,15 +7,18 @@ struct MetricPillView: View {
     let tint: Color
 
     var body: some View {
-        Label {
-            Text(text)
-                .monospacedDigit()
-        } icon: {
+        HStack(spacing: FlashkrisTheme.Spacing.xs) {
             Image(systemName: systemImage)
                 .foregroundStyle(tint)
+                .accessibilityHidden(true)
+
+            Text(text)
+                .monospacedDigit()
+                .lineLimit(1)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.primary)
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, FlashkrisTheme.Spacing.md)
         .padding(.vertical, FlashkrisTheme.Spacing.xs)
         .background(Color(.tertiarySystemFill), in: Capsule())
