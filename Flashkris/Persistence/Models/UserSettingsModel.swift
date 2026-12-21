@@ -17,7 +17,7 @@ final class UserSettingsModel {
     init(
         key: String = "default",
         dailyGoalCards: Int = 50,
-        dailyNewCardsLimit: Int = 20,
+        dailyNewCardsLimit: Int = 60,
         speechRate: Double = 0.5,
         voiceIdentifier: String? = nil,
         serverURL: String = "",

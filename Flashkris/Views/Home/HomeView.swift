@@ -28,7 +28,7 @@ struct HomeView: View {
     }
 
     private var dailyNewLimit: Int {
-        activeSettings?.dailyNewCardsLimit ?? 20
+        activeSettings?.dailyNewCardsLimit ?? 60
     }
 
     private var refreshToken: Int {

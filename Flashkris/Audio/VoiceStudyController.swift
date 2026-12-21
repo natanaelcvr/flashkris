@@ -20,6 +20,7 @@ final class VoiceStudyController {
     private(set) var selectedLetterForCurrentCard: ChoiceLetter?
     private(set) var lastAnswerWasCorrect: Bool?
     private(set) var hasRevealedAnswerForCurrentCard: Bool = false
+    private(set) var hasRequestedExplanationForCurrentCard: Bool = false
     private(set) var hasAnsweredCurrentCard: Bool = false
     private(set) var canAdvanceToNextCard: Bool = false
     private(set) var sessionAnswered: Int = 0
@@ -119,6 +120,7 @@ final class VoiceStudyController {
         self.selectedLetterForCurrentCard = nil
         self.lastAnswerWasCorrect = nil
         self.hasRevealedAnswerForCurrentCard = false
+        self.hasRequestedExplanationForCurrentCard = false
         self.hasAnsweredCurrentCard = false
         self.canAdvanceToNextCard = false
         self.currentCardAnswered = false
@@ -169,6 +171,7 @@ final class VoiceStudyController {
         lastTranscript = ""
         lastFeedback = ""
         hasRevealedAnswerForCurrentCard = false
+        hasRequestedExplanationForCurrentCard = false
         hasAnsweredCurrentCard = false
         canAdvanceToNextCard = false
         currentCardAnswered = false
@@ -370,6 +373,7 @@ final class VoiceStudyController {
         lastTranscript = ""
         lastFeedback = ""
         hasRevealedAnswerForCurrentCard = false
+        hasRequestedExplanationForCurrentCard = false
         hasAnsweredCurrentCard = false
         canAdvanceToNextCard = false
         currentCardAnswered = false
@@ -426,6 +430,17 @@ final class VoiceStudyController {
         await synthesizer.speak(spoken, rate: speechRate, voiceIdentifier: voiceIdentifier)
     }
 
+    private func presentAndSpeakExplanation(for card: CardDTO) async {
+        if let explanation = card.explanation?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !explanation.isEmpty {
+            hasRequestedExplanationForCurrentCard = true
+            phase = .explaining
+            await speakNormalized(explanation)
+        } else {
+            await speakNormalized("No explanation available for this card.")
+        }
+    }
+
     private func runLoop(generation: Int) async {
         voiceInputAvailable = await recognizer.requestPermissions()
         guard !Task.isCancelled, generation == loopGeneration else { return }
@@ -453,6 +468,7 @@ final class VoiceStudyController {
             currentCard = card
             currentCardAnswered = false
             hasRevealedAnswerForCurrentCard = false
+            hasRequestedExplanationForCurrentCard = false
             hasAnsweredCurrentCard = false
             canAdvanceToNextCard = false
             currentCardStartedAt = .now
@@ -683,12 +699,7 @@ final class VoiceStudyController {
             return nil
 
         case .explain:
-            if let explanation = card.explanation, !explanation.isEmpty {
-                phase = .explaining
-                await speakNormalized(explanation)
-            } else {
-                await speakNormalized("No explanation available for this card.")
-            }
+            await presentAndSpeakExplanation(for: card)
             if Task.isCancelled { return .cancelled }
             shouldReadQuestion = false
             return nil
@@ -788,12 +799,7 @@ final class VoiceStudyController {
                 return .continueSession
 
             case .explain:
-                if let explanation = card.explanation, !explanation.isEmpty {
-                    phase = .explaining
-                    await speakNormalized(explanation)
-                } else {
-                    await speakNormalized("No explanation available for this card.")
-                }
+                await presentAndSpeakExplanation(for: card)
                 if Task.isCancelled { return .cancelled }
                 continue
 
@@ -960,12 +966,7 @@ final class VoiceStudyController {
                 continue
 
             case .explain:
-                if let explanation = card.explanation, !explanation.isEmpty {
-                    phase = .explaining
-                    await speakNormalized(explanation)
-                } else {
-                    await speakNormalized("No explanation available for this card.")
-                }
+                await presentAndSpeakExplanation(for: card)
                 if Task.isCancelled { return .cancelled }
 
                 if let manual = takePendingManualCommand() {

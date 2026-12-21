@@ -157,10 +157,31 @@ public enum SpeechTextNormalizer: Sendable {
         Rule(#"\b([12]\d{2})\s*/\s*([3-9]\d|1[0-4]\d)\b"#, "$1 over $2"),
     ].compactMap { $0 }
 
+    private static let delimiterRules: [Rule] = [
+        // Keep optional plural suffixes like "cell(s)" or "branch(es)" natural instead of announcing parentheses.
+        Rule(#"(?i)(?<=[A-Za-z])\((e?s)\)"#, "$1"),
+        // Keep unpaired choice labels like "A) ..." as clean pauses instead of "close parenthesis".
+        Rule(#"(?m)(^|\s)([A-F])\)(?=\s)"#, "$1$2,"),
+        // Announce quotes, parentheses, brackets, and braces with natural comma pauses.
+        Rule(#"“([^”\n]+)”"#, ", open quote, $1, close quote, "),
+        Rule(#"\"([^\"\n]+)\""#, ", open quote, $1, close quote, "),
+        Rule(#"\("#, ", open parenthesis, "),
+        Rule(#"\)"#, ", close parenthesis, "),
+        Rule(#"\["#, ", open bracket, "),
+        Rule(#"\]"#, ", close bracket, "),
+        Rule(#"\{"#, ", open brace, "),
+        Rule(#"\}"#, ", close brace, "),
+    ].compactMap { $0 }
+
     private static let cleanupRules: [Rule] = [
-        Rule(#",\s*,"#, ","),
+        Rule(#"\s+([.,;:!?])"#, "$1"),
+        Rule(#"([.:;?!])\s*,"#, "$1"),
+        Rule(#",\s*([.,;:!?])"#, "$1"),
+        Rule(#"(?:,\s*){2,}"#, ", "),
         Rule(#"\s{2,}"#, " "),
         Rule(#"\s+([.,;:!?])"#, "$1"),
+        Rule(#"^[\s,]+"#, ""),
+        Rule(#"[,\s]+$"#, ""),
     ].compactMap { $0 }
 
     public static func normalize(_ text: String) -> String {
@@ -194,6 +215,10 @@ public enum SpeechTextNormalizer: Sendable {
         result = cleanedLines.joined(separator: "\n")
 
         for rule in bodyRules {
+            result = apply(rule, to: result)
+        }
+
+        for rule in delimiterRules {
             result = apply(rule, to: result)
         }
 

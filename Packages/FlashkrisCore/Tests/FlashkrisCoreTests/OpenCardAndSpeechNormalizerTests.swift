@@ -260,6 +260,41 @@ final class OpenCardAndSpeechNormalizerTests: XCTestCase {
         XCTAssertTrue(spoken.contains("30 millimeters of mercury"))
     }
 
+    func testSpeechNormalizerAddsPauseAndSpeaksDelimiterNames() {
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("familial (erythromelalgia)"),
+            "familial, open parenthesis, erythromelalgia, close parenthesis"
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Small bowel cells (enterocytes)."),
+            "Small bowel cells, open parenthesis, enterocytes, close parenthesis."
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Remember that \"coffin-lid\" crystals appear."),
+            "Remember that, open quote, coffin-lid, close quote, crystals appear."
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Sulfamethoxazole [TMP-SMX] is used."),
+            "Sulfamethoxazole, open bracket, TMP-SMX, close bracket, is used."
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Set {A, B} matches."),
+            "Set, open brace, A, B, close brace, matches."
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("body habitus (\"oid\" means looks like)"),
+            "body habitus, open parenthesis, open quote, oid, close quote, means looks like, close parenthesis"
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Damaged cell(s) and branch(es) fail."),
+            "Damaged cells and branches fail."
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("A) \"Chocolate brown blood\" - CO poisoning"),
+            "A, open quote, Chocolate brown blood, close quote, - CO poisoning"
+        )
+    }
+
     func testDecodesSingleAndMultipleAnswerImagesWithBackwardCompatibility() throws {
         let img1 = Data("ans-one".utf8).base64EncodedString()
         let img2 = Data("ans-two".utf8).base64EncodedString()

@@ -36,7 +36,7 @@ struct SettingsFormContent: View {
                 Stepper(
                     "Daily target: \(settings.dailyGoalCards) cards",
                     value: $settings.dailyGoalCards,
-                    in: 5...500,
+                    in: 5...1000,
                     step: 5
                 )
 
