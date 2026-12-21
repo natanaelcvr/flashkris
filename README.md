@@ -65,12 +65,12 @@ Inside Xcode:
    *(Free Apple ID builds expire after 7 days; re-run from Xcode to refresh without losing SwiftData progress.)*
 4. On iPhone: **Settings → Accessibility → Spoken Content → Voices → English** and download an **Enhanced** or **Premium** voice for much better TTS quality.
 
-### 3. Test with the sample deck
+### 3. Test with a converted deck
 
 You can either:
-- Import `tools/converter/sample_deck.json` via the iPhone **Files** app inside the **Decks** tab, or
+- Import a validated `deck.json` (for example `data/mehlman-gen-path-test20.json`) via the iPhone **Files** app inside the **Decks** tab, or
 - Upload it to your TVBox homelab server:
   ```bash
-  python3 tools/converter/validate_deck.py tools/converter/sample_deck.json \
+  python3 tools/converter/validate_deck.py data/mehlman-gen-path-test20.json \
     --upload http://<TAILSCALE_IP>:8080 --token "$FLASHKRIS_API_TOKEN"
   ```

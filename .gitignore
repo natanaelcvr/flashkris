@@ -4,6 +4,7 @@
 !*.xcworkspace/contents.xcworkspacedata
 xcuserdata/
 DerivedData/
+/build/
 .build/
 .swiftpm/
 *.ipa
@@ -11,8 +12,8 @@ DerivedData/
 *.dSYM
 
 # Personal study material (never commit copyrighted decks)
-data/
-decks/
+/data/
+/decks/
 *.pdf
 *.apkg
 *.anki2

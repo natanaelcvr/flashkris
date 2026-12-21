@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Validate a Flashkris deck.json file and optionally upload it to flashkris-sync."""
+"""Validate a Flashkris deck.json file (MCQ A-F and open cards) and optionally upload it to flashkris-sync."""
 
 import argparse
+import base64
+import binascii
 import json
 import os
 import re
@@ -10,8 +12,45 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VALID_LETTERS = {"A", "B", "C", "D", "E"}
+VALID_LETTERS = {"A", "B", "C", "D", "E", "F"}
+VALID_CARD_TYPES = {"mcq", "open"}
 ID_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
+
+
+def _is_valid_base64_image(value: str) -> bool:
+    b64_part = value.split(",", 1)[1] if "," in value and "base64" in value.split(",", 1)[0].lower() else value
+    try:
+        base64.b64decode(b64_part, validate=True)
+        return True
+    except (binascii.Error, ValueError):
+        return False
+
+
+def _validate_image_fields(
+    card: dict,
+    prefix: str,
+    cid: object,
+    single_key: str,
+    list_key: str,
+    errors: list[str],
+) -> None:
+    single_val = card.get(single_key)
+    if single_val is not None:
+        if not isinstance(single_val, str) or not single_val.strip():
+            errors.append(f"{prefix} ({cid}): '{single_key}' must be a non-empty string or null.")
+        elif not _is_valid_base64_image(single_val):
+            errors.append(f"{prefix} ({cid}): '{single_key}' must be valid base64 or a data:image/...;base64,... URI.")
+
+    list_val = card.get(list_key)
+    if list_val is not None:
+        if not isinstance(list_val, list):
+            errors.append(f"{prefix} ({cid}): '{list_key}' must be an array of strings.")
+        else:
+            for i_idx, img_val in enumerate(list_val):
+                if not isinstance(img_val, str) or not img_val.strip():
+                    errors.append(f"{prefix}.{list_key}[{i_idx}] ({cid}): must be a non-empty string.")
+                elif not _is_valid_base64_image(img_val):
+                    errors.append(f"{prefix}.{list_key}[{i_idx}] ({cid}): must be valid base64 or data URI.")
 
 
 def validate_deck(data: dict) -> list[str]:
@@ -55,9 +94,46 @@ def validate_deck(data: dict) -> list[str]:
         if not isinstance(question, str) or not question.strip():
             errors.append(f"{prefix} ({cid}): 'question' must be a non-empty string.")
 
+        _validate_image_fields(card, prefix, cid, "question_image", "question_images", errors)
+        _validate_image_fields(card, prefix, cid, "answer_image", "answer_images", errors)
+
+        a_table = card.get("answer_table")
+        if a_table is not None:
+            if not isinstance(a_table, dict):
+                errors.append(f"{prefix} ({cid}): 'answer_table' must be an object or null.")
+            else:
+                headers = a_table.get("headers")
+                t_rows = a_table.get("rows")
+                if not isinstance(headers, list) or not all(isinstance(h, str) for h in headers):
+                    errors.append(f"{prefix} ({cid}): 'answer_table.headers' must be an array of strings.")
+                if not isinstance(t_rows, list) or not all(isinstance(r, list) and all(isinstance(c, str) for c in r) for r in t_rows):
+                    errors.append(f"{prefix} ({cid}): 'answer_table.rows' must be an array of string arrays.")
+
         choices = card.get("choices")
-        if not isinstance(choices, list) or not (2 <= len(choices) <= 5):
-            errors.append(f"{prefix} ({cid}): 'choices' must have between 2 and 5 items.")
+        if choices is None:
+            choices = []
+        if not isinstance(choices, list):
+            errors.append(f"{prefix} ({cid}): 'choices' must be an array when provided.")
+            continue
+
+        raw_type = card.get("card_type")
+        if raw_type is not None and raw_type not in VALID_CARD_TYPES:
+            errors.append(f"{prefix} ({cid}): 'card_type' must be 'mcq' or 'open', got '{raw_type}'.")
+            continue
+
+        card_type = raw_type or ("open" if len(choices) == 0 else "mcq")
+
+        if card_type == "open":
+            if len(choices) != 0:
+                errors.append(f"{prefix} ({cid}): open cards must have empty 'choices'.")
+            answer = card.get("answer")
+            if not isinstance(answer, str) or not answer.strip():
+                errors.append(f"{prefix} ({cid}): open cards require a non-empty 'answer' (short back).")
+            continue
+
+        # MCQ card validation (2 to 6 choices, letters A-F)
+        if not (2 <= len(choices) <= 6):
+            errors.append(f"{prefix} ({cid}): MCQ 'choices' must have between 2 and 6 items.")
             continue
 
         choice_letters: set[str] = set()
@@ -76,7 +152,7 @@ def validate_deck(data: dict) -> list[str]:
             if not isinstance(text, str) or not text.strip():
                 errors.append(f"{prefix}.choices[{c_idx}]: 'text' must be a non-empty string.")
 
-        correct = str(card.get("correct_letter", "")).strip().upper()
+        correct = str(card.get("correct_letter") or "").strip().upper()
         if correct not in choice_letters:
             errors.append(f"{prefix} ({cid}): 'correct_letter' ('{correct}') not found in choices {sorted(choice_letters)}.")
 
@@ -120,7 +196,10 @@ def main() -> None:
             print(f"  - {err}", file=sys.stderr)
         raise SystemExit(1)
 
-    print(f"Validation OK: deck '{data['id']}' ({len(data['cards'])} cards).")
+    open_count = sum(1 for c in data["cards"] if (c.get("card_type") == "open" or not c.get("choices")))
+    mcq_count = len(data["cards"]) - open_count
+    img_count = sum(1 for c in data["cards"] if c.get("question_image") or c.get("question_images"))
+    print(f"Validation OK: deck '{data['id']}' ({len(data['cards'])} cards: {open_count} open, {mcq_count} mcq, {img_count} with front image).")
 
     if args.upload:
         token = args.token or os.environ.get("FLASHKRIS_API_TOKEN")

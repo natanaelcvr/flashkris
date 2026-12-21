@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/natanaelcvr/flashkris/schemas/deck.schema.json",
   "title": "Flashkris Deck",
-  "description": "Standard JSON format for importing flashcards into Flashkris and flashkris-sync.",
+  "description": "Standard JSON format for importing MCQ (A-F) and open flashcards into Flashkris and flashkris-sync.",
   "type": "object",
   "required": ["id", "name", "cards"],
   "additionalProperties": false,
@@ -11,7 +11,7 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^[a-zA-Z0-9._-]+$",
-      "description": "Stable deck identifier (e.g., mehlman-cardiology)."
+      "description": "Stable deck identifier (e.g., mehlman-gen-path)."
     },
     "name": {
       "type": "string",
@@ -38,13 +38,18 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "category_path", "question", "choices", "correct_letter"],
+        "required": ["id", "category_path", "question"],
         "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string",
             "minLength": 1,
             "description": "Stable unique card identifier across deck re-imports so FSRS history is preserved."
+          },
+          "card_type": {
+            "type": "string",
+            "enum": ["mcq", "open"],
+            "description": "Card interaction mode: 'mcq' (A-F choices) or 'open' (front/short-back self-graded)."
           },
           "category_path": {
             "type": "array",
@@ -53,16 +58,30 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Hierarchical path from broadest to narrowest, e.g. ['Internal Medicine', 'Cardiology', 'Arrhythmias']."
+            "description": "Hierarchical path from broadest to narrowest, e.g. ['Pathology', 'General Pathology', 'Cell Injury']."
           },
           "question": {
             "type": "string",
             "minLength": 1
           },
+          "question_image": {
+            "type": ["string", "null"],
+            "description": "Optional base64 or data:image/...;base64,... string shown below the question until reveal/answer."
+          },
+          "question_images": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "default": [],
+            "description": "Optional list of base64/data URI images displayed as a swipeable zoomable carousel."
+          },
           "choices": {
             "type": "array",
-            "minItems": 2,
-            "maxItems": 5,
+            "minItems": 0,
+            "maxItems": 6,
+            "default": [],
             "items": {
               "type": "object",
               "required": ["letter", "text"],
@@ -70,7 +89,7 @@
               "properties": {
                 "letter": {
                   "type": "string",
-                  "enum": ["A", "B", "C", "D", "E"]
+                  "enum": ["A", "B", "C", "D", "E", "F"]
                 },
                 "text": {
                   "type": "string",
@@ -80,8 +99,44 @@
             }
           },
           "correct_letter": {
-            "type": "string",
-            "enum": ["A", "B", "C", "D", "E"]
+            "type": ["string", "null"],
+            "enum": ["A", "B", "C", "D", "E", "F", null]
+          },
+          "answer": {
+            "type": ["string", "null"],
+            "description": "Short direct answer spoken on 'reveal'/'answer' for open cards."
+          },
+          "answer_image": {
+            "type": ["string", "null"],
+            "description": "Optional base64 or data:image/...;base64,... image displayed after revealing/answering the card."
+          },
+          "answer_images": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "default": [],
+            "description": "Optional list of base64/data URI answer or explanation images displayed as a swipeable zoomable carousel after reveal."
+          },
+          "answer_table": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["headers", "rows"],
+            "properties": {
+              "headers": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              }
+            },
+            "description": "Optional structured table rendered visually when the answer is revealed."
           },
           "explanation": {
             "type": ["string", "null"]

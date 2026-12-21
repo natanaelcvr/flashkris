@@ -33,7 +33,7 @@
         <string>audio</string>
     </array>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Flashkris listens to your spoken answer letters (A-E) and voice commands during hands-free study sessions.</string>
+    <string>Flashkris listens to your spoken answer letters (A-F) and voice commands during hands-free study sessions.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Flashkris uses on-device speech recognition to validate your spoken answers while driving.</string>
     <key>NSAppTransportSecurity</key>

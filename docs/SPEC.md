@@ -34,8 +34,11 @@ stateDiagram-v2
 ```
 
 ### Audio Safety Details
-- Microphone is active **only** in the `Listening` (and brief post-reveal `"explain"`) windows to prevent hearing the app's own TTS.
-- Answers accept **letter only** (`A`–`E`) for maximum robustness against road noise.
+- Microphone is active **only** in the `Listening` (and post-answer/post-reveal) windows to prevent hearing the app's own TTS.
+- Supports both **MCQ (`A`–`F`)** and **Open cards** (`"reveal"` / `"answer"` to hear the short back, optional `"explain"`, then `"got it"` / `"correct"` or `"missed"` / `"wrong"`).
+- `SpeechTextNormalizer` cleans medical/Anki TTS artifacts (`-->`, `HY`, `t(9;22)`, etc.) only for `AVSpeechSynthesizer` playback while displaying original text on screen.
+- If a card includes a `question_image` / `question_images`, it is shown below the question in both Standard and CarPlay modes until `"reveal"` or answer is submitted.
+- If a card includes `answer_image` / `answer_images`, it is shown in Standard mode below the answer once revealed.
 - Reaching the daily card goal triggers a spoken `"Daily goal reached!"` confirmation.
 
 ## Study & Spaced Repetition
