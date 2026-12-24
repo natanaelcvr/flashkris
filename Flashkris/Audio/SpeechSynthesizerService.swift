@@ -12,6 +12,7 @@ final class SpeechSynthesizerService: NSObject, AVSpeechSynthesizerDelegate, Spe
     private let synthesizer = AVSpeechSynthesizer()
     private var activeContinuation: CheckedContinuation<Void, Never>?
     private var activeUtteranceID: ObjectIdentifier?
+    private var activeRangeHandler: (@MainActor (NSRange) -> Void)?
 
     override init() {
         super.init()
@@ -74,7 +75,12 @@ final class SpeechSynthesizerService: NSObject, AVSpeechSynthesizerDelegate, Spe
         return AVSpeechSynthesisVoice(language: "en-US")
     }
 
-    func speak(_ text: String, rate: Float = AVSpeechUtteranceDefaultSpeechRate, voiceIdentifier: String? = nil) async {
+    func speak(
+        _ text: String,
+        rate: Float = AVSpeechUtteranceDefaultSpeechRate,
+        voiceIdentifier: String? = nil,
+        onWillSpeakRange: (@MainActor (NSRange) -> Void)? = nil
+    ) async {
         stop()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = Self.bestEnglishVoice(preferredIdentifier: voiceIdentifier)
@@ -85,12 +91,14 @@ final class SpeechSynthesizerService: NSObject, AVSpeechSynthesizerDelegate, Spe
         await withCheckedContinuation { continuation in
             self.activeUtteranceID = utteranceID
             self.activeContinuation = continuation
+            self.activeRangeHandler = onWillSpeakRange
             self.synthesizer.speak(utterance)
         }
     }
 
     func stop() {
         activeUtteranceID = nil
+        activeRangeHandler = nil
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -99,9 +107,22 @@ final class SpeechSynthesizerService: NSObject, AVSpeechSynthesizerDelegate, Spe
 
     private func finishContinuation() {
         activeUtteranceID = nil
+        activeRangeHandler = nil
         let cont = activeContinuation
         activeContinuation = nil
         cont?.resume()
+    }
+
+    nonisolated func speechSynthesizer(
+        _ synthesizer: AVSpeechSynthesizer,
+        willSpeakRangeOfSpeechString characterRange: NSRange,
+        utterance: AVSpeechUtterance
+    ) {
+        let utteranceID = ObjectIdentifier(utterance)
+        Task { @MainActor in
+            guard self.activeUtteranceID == utteranceID else { return }
+            self.activeRangeHandler?(characterRange)
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

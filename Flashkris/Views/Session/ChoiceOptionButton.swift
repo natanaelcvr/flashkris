@@ -7,6 +7,8 @@ struct ChoiceOptionButton: View {
     let choice: ChoiceDTO
     let state: ChoiceVisualState
     let isEnabled: Bool
+    let isSpeakingChoice: Bool
+    let highlightedRange: NSRange?
     let action: () -> Void
 
     private var badgeColor: Color {
@@ -27,7 +29,7 @@ struct ChoiceOptionButton: View {
 
     private var borderColor: Color {
         switch state {
-        case .neutral: Color(.separator).opacity(0.45)
+        case .neutral: isSpeakingChoice ? FlashkrisTheme.Colors.speechHighlightBorder : Color(.separator).opacity(0.45)
         case .correct: FlashkrisTheme.Colors.correct
         case .wrong: FlashkrisTheme.Colors.wrong
         }
@@ -61,11 +63,14 @@ struct ChoiceOptionButton: View {
                     )
                     .foregroundStyle(state == .neutral ? badgeColor : .white)
 
-                Text(choice.text)
-                    .font(.body)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                SpeechHighlightedText(
+                    text: choice.text,
+                    highlightedRange: highlightedRange
+                )
+                .font(.body)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let statusIcon {
                     Image(systemName: statusIcon)
@@ -81,7 +86,7 @@ struct ChoiceOptionButton: View {
                 RoundedRectangle(cornerRadius: FlashkrisTheme.Radius.medium)
                     .stroke(
                         borderColor,
-                        lineWidth: state == .neutral ? FlashkrisTheme.Stroke.hairline : FlashkrisTheme.Stroke.selected
+                        lineWidth: (state == .neutral && !isSpeakingChoice) ? FlashkrisTheme.Stroke.hairline : FlashkrisTheme.Stroke.selected
                     )
             )
         }

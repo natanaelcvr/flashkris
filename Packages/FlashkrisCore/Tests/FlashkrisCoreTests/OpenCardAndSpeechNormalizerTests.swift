@@ -260,30 +260,34 @@ final class OpenCardAndSpeechNormalizerTests: XCTestCase {
         XCTAssertTrue(spoken.contains("30 millimeters of mercury"))
     }
 
-    func testSpeechNormalizerAddsPauseAndSpeaksDelimiterNames() {
+    func testSpeechNormalizerAddsPauseAtOpeningDelimitersWithoutSpeakingNames() {
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("familial (erythromelalgia)"),
-            "familial, open parenthesis, erythromelalgia, close parenthesis"
+            "familial, erythromelalgia"
         )
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("Small bowel cells (enterocytes)."),
-            "Small bowel cells, open parenthesis, enterocytes, close parenthesis."
+            "Small bowel cells, enterocytes."
         )
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("Remember that \"coffin-lid\" crystals appear."),
-            "Remember that, open quote, coffin-lid, close quote, crystals appear."
+            "Remember that, coffin-lid crystals appear."
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Remember that “coffin-lid” crystals appear."),
+            "Remember that, coffin-lid crystals appear."
         )
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("Sulfamethoxazole [TMP-SMX] is used."),
-            "Sulfamethoxazole, open bracket, TMP-SMX, close bracket, is used."
+            "Sulfamethoxazole, TMP-SMX is used."
         )
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("Set {A, B} matches."),
-            "Set, open brace, A, B, close brace, matches."
+            "Set, A, B matches."
         )
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("body habitus (\"oid\" means looks like)"),
-            "body habitus, open parenthesis, open quote, oid, close quote, means looks like, close parenthesis"
+            "body habitus, oid means looks like"
         )
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("Damaged cell(s) and branch(es) fail."),
@@ -291,8 +295,46 @@ final class OpenCardAndSpeechNormalizerTests: XCTestCase {
         )
         XCTAssertEqual(
             SpeechTextNormalizer.normalize("A) \"Chocolate brown blood\" - CO poisoning"),
-            "A, open quote, Chocolate brown blood, close quote, - CO poisoning"
+            "A, Chocolate brown blood - CO poisoning"
         )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("(2CK/3) Diagnosis?"),
+            "Step 2 CK or 3 Diagnosis?"
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Triad of 1) hematuria, 2) hemoptysis, and 3) “head-itis” – i.e., sinusitis."),
+            "Triad of 1, hematuria, 2, hemoptysis, and 3, head-itis – i.e. sinusitis."
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("Unclosed (i.e., IBD patient; and “treat for latent TB, “"),
+            "Unclosed, i.e. IBD patient; and, treat for latent TB"
+        )
+        XCTAssertEqual(
+            SpeechTextNormalizer.normalize("22 yr-old male. 6' 5\". 3^{rd}-gen."),
+            "22 year-old male. 6 feet 5 inches. 3rd-gen."
+        )
+    }
+
+    func testSpeechNormalizerMapsSpokenWordRangesBackToOriginalText() {
+        let original = "HY for familial (erythromelalgia) and t(9;22) in cell(s)."
+        let mapped = SpeechTextNormalizer.normalizeWithMapping(original)
+        let nsSpoken = mapped.spokenText as NSString
+        let nsOriginal = original as NSString
+
+        func originalSlice(forSpoken word: String) -> String? {
+            let spokenRange = nsSpoken.range(of: word)
+            XCTAssertNotEqual(spokenRange.location, NSNotFound, "Missing '\(word)' in '\(mapped.spokenText)'")
+            guard let origRange = mapped.originalRange(forSpokenRange: spokenRange) else { return nil }
+            return nsOriginal.substring(with: origRange)
+        }
+
+        XCTAssertEqual(originalSlice(forSpoken: "high"), "HY")
+        XCTAssertEqual(originalSlice(forSpoken: "yield"), "HY")
+        XCTAssertEqual(originalSlice(forSpoken: "familial"), "familial")
+        XCTAssertNil(originalSlice(forSpoken: ","))
+        XCTAssertEqual(originalSlice(forSpoken: "erythromelalgia"), "erythromelalgia")
+        XCTAssertEqual(originalSlice(forSpoken: "translocation"), "t(9;22)")
+        XCTAssertEqual(originalSlice(forSpoken: "cells"), "cell(s)")
     }
 
     func testDecodesSingleAndMultipleAnswerImagesWithBackwardCompatibility() throws {

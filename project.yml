@@ -2,7 +2,7 @@ name: Flashkris
 options:
   bundleIdPrefix: com.natanaelcvr
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "27.0"
   createIntermediateGroups: true
   defaultConfig: Debug
 

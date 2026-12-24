@@ -26,10 +26,13 @@ struct SessionBody: View {
                                 Spacer(minLength: FlashkrisTheme.Spacing.xs)
                             }
 
-                            Text(card.question)
-                                .font(.title3.weight(.medium))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityFocused($isQuestionFocused)
+                            SpeechHighlightedText(
+                                text: card.question,
+                                highlightedRange: highlightedRange(for: .question)
+                            )
+                            .font(.title3.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityFocused($isQuestionFocused)
 
                             if !card.questionImages.isEmpty || card.questionImage != nil {
                                 CardImageCarouselView(
@@ -57,9 +60,12 @@ struct SessionBody: View {
                                     Text("Answer")
                                         .font(.caption.bold())
                                         .foregroundStyle(Color.accentColor)
-                                    Text(card.resolvedShortAnswer)
-                                        .font(.body.weight(.semibold))
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    SpeechHighlightedText(
+                                        text: card.resolvedShortAnswer,
+                                        highlightedRange: highlightedRange(for: .openAnswer)
+                                    )
+                                    .font(.body.weight(.semibold))
+                                    .fixedSize(horizontal: false, vertical: true)
                                     if let table = card.answerTable {
                                         AnswerTableView(table: table)
                                     }
@@ -102,7 +108,9 @@ struct SessionBody: View {
                                         ChoiceOptionButton(
                                             choice: choice,
                                             state: choiceState(for: letter, card: card),
-                                            isEnabled: controller.canAnswerCurrentCard
+                                            isEnabled: controller.canAnswerCurrentCard,
+                                            isSpeakingChoice: controller.activeSpeechHighlight?.target == .choice(letter),
+                                            highlightedRange: highlightedRange(for: .choice(letter))
                                         ) {
                                             controller.submitManualAnswer(letter)
                                         }
@@ -156,9 +164,12 @@ struct SessionBody: View {
                                 Label("Explanation", systemImage: "text.bubble.fill")
                                     .font(.caption.bold())
                                     .foregroundStyle(FlashkrisTheme.Colors.explain)
-                                Text(explanation)
-                                    .font(.body)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                SpeechHighlightedText(
+                                    text: explanation,
+                                    highlightedRange: highlightedRange(for: .explanation)
+                                )
+                                .font(.body)
+                                .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(FlashkrisTheme.Spacing.lg)
@@ -189,6 +200,13 @@ struct SessionBody: View {
                 }
             }
         }
+    }
+
+    private func highlightedRange(for target: SpeechHighlightTarget) -> NSRange? {
+        guard let highlight = controller.activeSpeechHighlight, highlight.target == target else {
+            return nil
+        }
+        return highlight.utf16Range
     }
 
     private func choiceState(for letter: ChoiceLetter, card: CardDTO) -> ChoiceVisualState {

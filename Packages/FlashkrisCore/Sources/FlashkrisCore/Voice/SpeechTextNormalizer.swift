@@ -2,16 +2,80 @@ import Foundation
 
 /// Normalizes flashcard text exclusively for AVSpeechSynthesizer TTS playback while keeping displayed text unaltered.
 public enum SpeechTextNormalizer: Sendable {
+    private enum TemplatePart: Sendable {
+        case literal(String)
+        case group(Int)
+    }
+
     private struct Rule: Sendable {
         let regex: NSRegularExpression
-        let template: String
+        let parts: [TemplatePart]
+        let mapLiteralToOrigin: Bool
+        let mapGroupsToFullMatch: Bool
 
-        init?(_ pattern: String, _ template: String) {
+        init?(
+            _ pattern: String,
+            _ template: String,
+            mapLiteralToOrigin: Bool = true,
+            mapGroupsToFullMatch: Bool = false
+        ) {
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
             self.regex = regex
-            self.template = template
+            self.parts = Self.parseTemplate(template)
+            self.mapLiteralToOrigin = mapLiteralToOrigin
+            self.mapGroupsToFullMatch = mapGroupsToFullMatch
+        }
+
+        private static func parseTemplate(_ template: String) -> [TemplatePart] {
+            var parts: [TemplatePart] = []
+            var currentLiteral = ""
+            var index = template.startIndex
+
+            while index < template.endIndex {
+                let ch = template[index]
+                let nextIndex = template.index(after: index)
+                if ch == "$",
+                   nextIndex < template.endIndex,
+                   let digit = template[nextIndex].wholeNumberValue,
+                   digit > 0 {
+                    if !currentLiteral.isEmpty {
+                        parts.append(.literal(currentLiteral))
+                        currentLiteral = ""
+                    }
+                    parts.append(.group(digit))
+                    index = template.index(after: nextIndex)
+                } else {
+                    currentLiteral.append(ch)
+                    index = nextIndex
+                }
+            }
+            if !currentLiteral.isEmpty {
+                parts.append(.literal(currentLiteral))
+            }
+            return parts
         }
     }
+
+    private static let preRules: [Rule] = [
+        Rule(#"\r\n"#, "\n"),
+        Rule("\u{00A0}", " "),
+        Rule("\u{00AD}", ""),
+        Rule(#"⁺"#, "+"),
+        Rule(#"⁻"#, "-"),
+        Rule(#"¹"#, "1"),
+        Rule(#"²"#, "2"),
+        Rule(#"³"#, "3"),
+        Rule(#"₂"#, "2"),
+        Rule(#"₃"#, "3"),
+        Rule(#"₄"#, "4"),
+        // Line-based cleanup: turn standalone "--" / "---" separators into clean sentence breaks.
+        Rule(#"(?m)^[ \t]+|[ \t]+$"#, ""),
+        Rule(#"(?m)(?<=[.!?])\n+-{2,3}(?:\n|$)"#, "\n"),
+        Rule(#"(?m)\n+-{2,3}(?:\n|$)"#, ".\n"),
+        Rule(#"(?m)^-{2,3}(?:\n|$)"#, ""),
+        Rule(#"\n{2,}"#, "\n"),
+        Rule(#"^\n+|\n+$"#, ""),
+    ].compactMap { $0 }
 
     /// Precompiled regex pipeline evaluated once per process instead of recompiling ~95 patterns per utterance.
     private static let bodyRules: [Rule] = [
@@ -31,8 +95,9 @@ public enum SpeechTextNormalizer: Sendable {
         Rule(#"(?<!\w)¯(?!\w)"#, "low"),
         Rule(#"(?m)\s+--\s+"#, ". "),
 
-        // Translocations such as t(9;22) or t(8;14), radioiodine 131I, and Greek symbols (IFN-γ, β2, α1).
+        // Translocations such as t(9;22) or t(8;14), radioiodine 131I, OCR ordinals like 3^{rd}, and Greek symbols.
         Rule(#"\bt\((\d+);(\d+)\)"#, "translocation $1 $2"),
+        Rule(#"(\d+)\^\{?(st|nd|rd|th)\}?"#, "$1$2"),
         Rule(#"\b131I\b"#, "iodine 131"),
         Rule(#"\bIFN-?γ\b"#, "interferon gamma"),
         Rule(#"γ"#, " gamma "),
@@ -65,6 +130,8 @@ public enum SpeechTextNormalizer: Sendable {
         Rule(#"\b(9\d(?:\.\d+)?|10\d(?:\.\d+)?)\s*F\b"#, "$1 degrees Fahrenheit"),
         Rule(#"(?i)(less than\s+|greater than\s+|temp(?:erature)?(?:\s+of)?\s+)(\d{2}(?:\.\d+)?)\s*C\b"#, "$1$2 degrees Celsius"),
 
+        // Heights such as "6' 5\"" before delimiter rules treat '"' as a quote.
+        Rule(#"\b(\d+)'\s*(\d+)\""#, "$1 feet $2 inches"),
         // Age + sex shorthand such as "35F" or "72M" (only clean 2-digit/3-digit integers).
         Rule(#"(?<![\d.])\b([1-9]\d?)F\b"#, "$1 year old female"),
         Rule(#"(?<![\d.])\b([1-9]\d?)M\b"#, "$1 year old male"),
@@ -158,94 +225,137 @@ public enum SpeechTextNormalizer: Sendable {
     ].compactMap { $0 }
 
     private static let delimiterRules: [Rule] = [
-        // Keep optional plural suffixes like "cell(s)" or "branch(es)" natural instead of announcing parentheses.
-        Rule(#"(?i)(?<=[A-Za-z])\((e?s)\)"#, "$1"),
-        // Keep unpaired choice labels like "A) ..." as clean pauses instead of "close parenthesis".
-        Rule(#"(?m)(^|\s)([A-F])\)(?=\s)"#, "$1$2,"),
-        // Announce quotes, parentheses, brackets, and braces with natural comma pauses.
-        Rule(#"“([^”\n]+)”"#, ", open quote, $1, close quote, "),
-        Rule(#"\"([^\"\n]+)\""#, ", open quote, $1, close quote, "),
-        Rule(#"\("#, ", open parenthesis, "),
-        Rule(#"\)"#, ", close parenthesis, "),
-        Rule(#"\["#, ", open bracket, "),
-        Rule(#"\]"#, ", close bracket, "),
-        Rule(#"\{"#, ", open brace, "),
-        Rule(#"\}"#, ", close brace, "),
+        // Keep optional plural suffixes like "cell(s)" or "branch(es)" natural instead of adding pauses.
+        Rule(#"(?i)(?<=[A-Za-z])\((e?s)\)"#, "$1", mapGroupsToFullMatch: true),
+        // Replace matched "(...)" first with an opening pause so numbers inside parens (e.g. "(2CK/3)") are not treated as "3)".
+        Rule(#"\(([^()\n]+)\)"#, ", $1 ", mapLiteralToOrigin: false),
+        // Keep unpaired choice/list labels like "A) ..." or "1) ..." as clean pauses.
+        Rule(#"(?m)(^|\s)([A-Za-z]|\d{1,2})\)(?=\s)"#, "$1$2,", mapLiteralToOrigin: false),
+        // Add a natural comma pause at opening quotes/parentheses/brackets/braces and strip closing delimiters silently.
+        Rule(#"“"#, ", ", mapLiteralToOrigin: false),
+        Rule(#"”"#, " ", mapLiteralToOrigin: false),
+        Rule(#"\"([^\"\n]+)\""#, ", $1 ", mapLiteralToOrigin: false),
+        Rule(#"\""#, " ", mapLiteralToOrigin: false),
+        Rule(#"[\(\[\{]"#, ", ", mapLiteralToOrigin: false),
+        Rule(#"[\)\]\}]"#, " ", mapLiteralToOrigin: false),
+    ].compactMap { $0 }
+
+    private static let lineJoinRules: [Rule] = [
+        Rule(#"(?m)[ \t]+$"#, "", mapLiteralToOrigin: false),
+        Rule(#"(?m)^[ \t]+"#, "", mapLiteralToOrigin: false),
+        Rule(#"(?<=[.!?:;])\n+"#, " ", mapLiteralToOrigin: false),
+        Rule(#"\n+"#, ". ", mapLiteralToOrigin: false),
     ].compactMap { $0 }
 
     private static let cleanupRules: [Rule] = [
-        Rule(#"\s+([.,;:!?])"#, "$1"),
-        Rule(#"([.:;?!])\s*,"#, "$1"),
-        Rule(#",\s*([.,;:!?])"#, "$1"),
-        Rule(#"(?:,\s*){2,}"#, ", "),
-        Rule(#"\s{2,}"#, " "),
-        Rule(#"\s+([.,;:!?])"#, "$1"),
-        Rule(#"^[\s,]+"#, ""),
-        Rule(#"[,\s]+$"#, ""),
+        Rule(#"\s+([.,;:!?])"#, "$1", mapLiteralToOrigin: false),
+        Rule(#"([.:;?!])\s*,"#, "$1", mapLiteralToOrigin: false),
+        Rule(#",\s*([.,;:!?])"#, "$1", mapLiteralToOrigin: false),
+        Rule(#"(?:,\s*){2,}"#, ", ", mapLiteralToOrigin: false),
+        Rule(#"\s{2,}"#, " ", mapLiteralToOrigin: false),
+        Rule(#"\s+([.,;:!?])"#, "$1", mapLiteralToOrigin: false),
+        Rule(#"^[\s,]+"#, "", mapLiteralToOrigin: false),
+        Rule(#"[,\s]+$"#, "", mapLiteralToOrigin: false),
     ].compactMap { $0 }
 
     public static func normalize(_ text: String) -> String {
-        var result = text
-            .replacing("\r\n", with: "\n")
-            .replacing("\u{00A0}", with: " ")
-            .replacing("\u{00AD}", with: "")
-            .replacing("⁺", with: "+")
-            .replacing("⁻", with: "-")
-            .replacing("¹", with: "1")
-            .replacing("²", with: "2")
-            .replacing("³", with: "3")
-            .replacing("₂", with: "2")
-            .replacing("₃", with: "3")
-            .replacing("₄", with: "4")
-
-        // Line-based cleanup: turn standalone "--" separators into clean sentence breaks.
-        let rawLines = result.components(separatedBy: "\n")
-        var cleanedLines: [String] = []
-        for rawLine in rawLines {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            if trimmed == "--" || trimmed == "---" {
-                if let last = cleanedLines.last, !last.hasSuffix("."), !last.hasSuffix("!"), !last.hasSuffix("?") {
-                    cleanedLines[cleanedLines.count - 1] = last + "."
-                }
-                continue
-            }
-            cleanedLines.append(trimmed)
-        }
-        result = cleanedLines.joined(separator: "\n")
-
-        for rule in bodyRules {
-            result = apply(rule, to: result)
-        }
-
-        for rule in delimiterRules {
-            result = apply(rule, to: result)
-        }
-
-        // Turn line breaks into smooth spoken pauses without duplicating punctuation.
-        let finalLines = result
-            .components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-
-        var joined = ""
-        for line in finalLines {
-            if joined.isEmpty {
-                joined = line
-            } else {
-                let endsSentence = joined.hasSuffix(".") || joined.hasSuffix("!") || joined.hasSuffix("?") || joined.hasSuffix(":") || joined.hasSuffix(";")
-                joined += endsSentence ? " \(line)" : ". \(line)"
-            }
-        }
-
-        for rule in cleanupRules {
-            joined = apply(rule, to: joined)
-        }
-        return joined.trimmingCharacters(in: .whitespacesAndNewlines)
+        normalizeWithMapping(text).spokenText
     }
 
-    private static func apply(_ rule: Rule, to text: String) -> String {
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return rule.regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: rule.template)
+    public static func normalizeWithMapping(_ text: String) -> NormalizedSpeech {
+        let mutable = NSMutableString(string: text)
+        var origins: [NSRange?] = (0..<mutable.length).map { NSRange(location: $0, length: 1) }
+
+        for rule in preRules {
+            apply(rule, to: mutable, origins: &origins)
+        }
+        for rule in bodyRules {
+            apply(rule, to: mutable, origins: &origins)
+        }
+        for rule in delimiterRules {
+            apply(rule, to: mutable, origins: &origins)
+        }
+        for rule in lineJoinRules {
+            apply(rule, to: mutable, origins: &origins)
+        }
+        for rule in cleanupRules {
+            apply(rule, to: mutable, origins: &origins)
+        }
+
+        return NormalizedSpeech(
+            originalText: text,
+            spokenText: mutable as String,
+            origins: origins
+        )
+    }
+
+    private static func apply(_ rule: Rule, to text: NSMutableString, origins: inout [NSRange?]) {
+        let fullRange = NSRange(location: 0, length: text.length)
+        let matches = rule.regex.matches(in: text as String, options: [], range: fullRange)
+        guard !matches.isEmpty else { return }
+
+        for match in matches.reversed() {
+            let matchRange = match.range
+            guard matchRange.location != NSNotFound else { continue }
+
+            let matchedOrigin: NSRange?
+            if rule.mapLiteralToOrigin {
+                matchedOrigin = unionOrigin(in: origins, range: matchRange)
+            } else {
+                matchedOrigin = nil
+            }
+
+            let replacement = NSMutableString()
+            var replacementOrigins: [NSRange?] = []
+
+            for part in rule.parts {
+                switch part {
+                case .literal(let str):
+                    let nsStr = str as NSString
+                    replacement.append(str)
+                    if nsStr.length > 0 {
+                        replacementOrigins.append(contentsOf: repeatElement(matchedOrigin, count: nsStr.length))
+                    }
+                case .group(let groupIndex):
+                    guard groupIndex < match.numberOfRanges else { continue }
+                    let groupRange = match.range(at: groupIndex)
+                    guard groupRange.location != NSNotFound, groupRange.length > 0 else { continue }
+                    let groupText = text.substring(with: groupRange)
+                    replacement.append(groupText)
+                    if rule.mapGroupsToFullMatch {
+                        replacementOrigins.append(
+                            contentsOf: repeatElement(matchedOrigin, count: groupRange.length)
+                        )
+                    } else {
+                        replacementOrigins.append(
+                            contentsOf: origins[groupRange.location..<(groupRange.location + groupRange.length)]
+                        )
+                    }
+                }
+            }
+
+            text.replaceCharacters(in: matchRange, with: replacement as String)
+            origins.replaceSubrange(
+                matchRange.location..<(matchRange.location + matchRange.length),
+                with: replacementOrigins
+            )
+        }
+    }
+
+    private static func unionOrigin(in origins: [NSRange?], range: NSRange) -> NSRange? {
+        guard range.length > 0 else { return nil }
+        let start = max(0, range.location)
+        let end = min(origins.count, range.location + range.length)
+        guard start < end else { return nil }
+
+        var minLoc = Int.max
+        var maxEnd = Int.min
+        for index in start..<end {
+            guard let origin = origins[index], origin.length > 0 else { continue }
+            minLoc = min(minLoc, origin.location)
+            maxEnd = max(maxEnd, origin.location + origin.length)
+        }
+        guard minLoc < maxEnd else { return nil }
+        return NSRange(location: minLoc, length: maxEnd - minLoc)
     }
 }

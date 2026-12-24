@@ -29,6 +29,7 @@ final class VoiceStudyController {
     private(set) var dailyGoalTarget: Int = 50
     private(set) var micInputLevel: Float = 0
     private(set) var isListeningWhilePaused: Bool = false
+    private(set) var activeSpeechHighlight: ActiveSpeechHighlight?
     private(set) var errorMessage: String?
 
     var totalAnsweredToday: Int { answeredTodayBeforeSession + sessionAnswered }
@@ -126,6 +127,7 @@ final class VoiceStudyController {
         self.currentCardAnswered = false
         self.pausedByInterruption = false
         self.pendingManualCommand = nil
+        self.activeSpeechHighlight = nil
         self.errorMessage = nil
 
         launchLoop()
@@ -164,6 +166,7 @@ final class VoiceStudyController {
         queue = []
         remainingCount = 0
         micInputLevel = 0
+        activeSpeechHighlight = nil
         phase = .idle
         currentCard = nil
         selectedLetterForCurrentCard = nil
@@ -281,6 +284,7 @@ final class VoiceStudyController {
         }
         remainingCount = queue.count
         micInputLevel = 0
+        activeSpeechHighlight = nil
 
         if targetPhase == .paused && queue.isEmpty {
             audioSession.deactivate()
@@ -379,6 +383,7 @@ final class VoiceStudyController {
         currentCardAnswered = false
         remainingCount = 0
         micInputLevel = 0
+        activeSpeechHighlight = nil
         isListeningWhilePaused = false
         phase = .completed
     }
@@ -425,9 +430,76 @@ final class VoiceStudyController {
         }
     }
 
-    private func speakNormalized(_ rawText: String) async {
-        let spoken = SpeechTextNormalizer.normalize(rawText)
-        await synthesizer.speak(spoken, rate: speechRate, voiceIdentifier: voiceIdentifier)
+    private func speakNormalized(
+        _ rawText: String,
+        highlightTarget: SpeechHighlightTarget? = nil,
+        spokenPrefix: String = ""
+    ) async {
+        guard let highlightTarget else {
+            let spoken = SpeechTextNormalizer.normalize(spokenPrefix + rawText)
+            await synthesizer.speak(spoken, rate: speechRate, voiceIdentifier: voiceIdentifier)
+            return
+        }
+
+        let normalized = SpeechTextNormalizer.normalizeWithMapping(rawText)
+        let prefixNormalized = spokenPrefix.isEmpty ? "" : spokenPrefix
+        let fullSpoken = prefixNormalized + normalized.spokenText
+        let prefixUTF16Length = (prefixNormalized as NSString).length
+        let bodyUTF16Length = (normalized.spokenText as NSString).length
+
+        defer { activeSpeechHighlight = nil }
+        await synthesizer.speak(
+            fullSpoken,
+            rate: speechRate,
+            voiceIdentifier: voiceIdentifier
+        ) { [weak self] spokenRange in
+            guard let self else { return }
+            let adjustedStart = spokenRange.location - prefixUTF16Length
+            if adjustedStart >= 0, adjustedStart < bodyUTF16Length {
+                let clampedLen = min(spokenRange.length, bodyUTF16Length - adjustedStart)
+                let localRange = NSRange(location: adjustedStart, length: clampedLen)
+                let mapped = normalized.originalRange(forSpokenRange: localRange)
+                self.activeSpeechHighlight = ActiveSpeechHighlight(target: highlightTarget, utf16Range: mapped)
+            } else if prefixUTF16Length > 0 {
+                self.activeSpeechHighlight = ActiveSpeechHighlight(target: highlightTarget, utf16Range: nil)
+            }
+        }
+    }
+
+    private func speakChoices(_ choices: [ChoiceDTO]) async {
+        defer { activeSpeechHighlight = nil }
+        for choice in choices {
+            if Task.isCancelled || pendingManualCommand != nil { return }
+            guard let letter = choice.choiceLetter else { continue }
+            let prefix = "\(letter.rawValue). "
+            let normalized = SpeechTextNormalizer.normalizeWithMapping(choice.text)
+            let fullSpoken = prefix + normalized.spokenText + "."
+            let prefixUTF16Length = (prefix as NSString).length
+            let bodyUTF16Length = (normalized.spokenText as NSString).length
+
+            await synthesizer.speak(
+                fullSpoken,
+                rate: speechRate,
+                voiceIdentifier: voiceIdentifier
+            ) { [weak self] spokenRange in
+                guard let self else { return }
+                let adjustedStart = spokenRange.location - prefixUTF16Length
+                if adjustedStart >= 0, adjustedStart < bodyUTF16Length {
+                    let clampedLen = min(spokenRange.length, bodyUTF16Length - adjustedStart)
+                    let localRange = NSRange(location: adjustedStart, length: clampedLen)
+                    let mapped = normalized.originalRange(forSpokenRange: localRange)
+                    self.activeSpeechHighlight = ActiveSpeechHighlight(
+                        target: .choice(letter),
+                        utf16Range: mapped
+                    )
+                } else {
+                    self.activeSpeechHighlight = ActiveSpeechHighlight(
+                        target: .choice(letter),
+                        utf16Range: nil
+                    )
+                }
+            }
+        }
     }
 
     private func presentAndSpeakExplanation(for card: CardDTO) async {
@@ -435,7 +507,7 @@ final class VoiceStudyController {
            !explanation.isEmpty {
             hasRequestedExplanationForCurrentCard = true
             phase = .explaining
-            await speakNormalized(explanation)
+            await speakNormalized(explanation, highlightTarget: .explanation)
         } else {
             await speakNormalized("No explanation available for this card.")
         }
@@ -477,6 +549,7 @@ final class VoiceStudyController {
             remainingCount = queue.count + 1
             lastTranscript = ""
             lastFeedback = ""
+            activeSpeechHighlight = nil
 
             let outcome = await processCard(card)
             guard generation == loopGeneration else { return }
@@ -549,7 +622,7 @@ final class VoiceStudyController {
 
             if shouldReadQuestion {
                 phase = .readingQuestion
-                await speakNormalized(card.question)
+                await speakNormalized(card.question, highlightTarget: .question)
                 if Task.isCancelled { return .cancelled }
                 if let manual = takePendingManualCommand() {
                     if let resolved = await handleCommand(
@@ -567,8 +640,7 @@ final class VoiceStudyController {
 
             if !card.isOpenCard {
                 phase = repeatedPromptOnce ? .repeatingChoices : .readingChoices
-                let choicesSpeech = card.choices.map { "\($0.letter). \($0.text)." }.joined(separator: " ")
-                await speakNormalized(choicesSpeech)
+                await speakChoices(card.choices)
                 if Task.isCancelled { return .cancelled }
                 if let manual = takePendingManualCommand() {
                     if let resolved = await handleCommand(
@@ -710,7 +782,7 @@ final class VoiceStudyController {
             phase = .revealing
             let shortAnswer = card.resolvedShortAnswer
             lastFeedback = shortAnswer
-            await speakNormalized(shortAnswer)
+            await speakNormalized(shortAnswer, highlightTarget: .openAnswer)
             if Task.isCancelled { return .cancelled }
             return await waitForOpenGrade(card: card, listenStart: listenStart)
 
@@ -805,7 +877,7 @@ final class VoiceStudyController {
 
             case .repeatCard:
                 phase = .revealing
-                await speakNormalized(card.resolvedShortAnswer)
+                await speakNormalized(card.resolvedShortAnswer, highlightTarget: .openAnswer)
                 if Task.isCancelled { return .cancelled }
                 continue
 
@@ -879,19 +951,35 @@ final class VoiceStudyController {
         let feedback: String
         if card.isOpenCard {
             feedback = "Skipped. The answer is \(card.resolvedShortAnswer)"
+            lastFeedback = feedback
+            await speakNormalized(
+                card.resolvedShortAnswer,
+                highlightTarget: .openAnswer,
+                spokenPrefix: "Skipped. The answer is "
+            )
         } else {
             let letter = card.correctLetter ?? ""
             let correctText = card.correctChoice?.text ?? ""
+            let prefix: String
             if isCorrect {
-                feedback = "Correct! \(letter), \(correctText)."
+                prefix = "Correct! \(letter), "
             } else if wasSkipped {
-                feedback = "Skipped. The correct answer is \(letter), \(correctText)."
+                prefix = "Skipped. The correct answer is \(letter), "
             } else {
-                feedback = "Wrong. The correct answer is \(letter), \(correctText)."
+                prefix = "Wrong. The correct answer is \(letter), "
+            }
+            feedback = "\(prefix)\(correctText)."
+            lastFeedback = feedback
+            if let correctChoiceLetter = card.correctChoice?.choiceLetter {
+                await speakNormalized(
+                    correctText,
+                    highlightTarget: .choice(correctChoiceLetter),
+                    spokenPrefix: prefix
+                )
+            } else {
+                await speakNormalized(feedback)
             }
         }
-        lastFeedback = feedback
-        await speakNormalized(feedback)
         if Task.isCancelled { return .cancelled }
 
         // Announce daily goal once when crossed
